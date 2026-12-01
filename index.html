@@ -10,14 +10,30 @@
   #sky { position: fixed; inset: 0;
     background: linear-gradient(#7fa3b5 0%, #c9c3b0 24%, #f3cfa0 42%, #f2b583 54%, #f2b583 100%); }
   canvas, #car { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #car { pointer-events: none; }
+  #car, #rings { pointer-events: none; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; font-family: system-ui, sans-serif; }
+  #menu[hidden] { display: none; }
+  #start { font: inherit; font-size: 20px; padding: 14px 34px; color: #4a3a32; background: #fbe9cb;
+    border: 3px solid #4a3a32; border-radius: 12px; cursor: pointer; }
+  #start:hover:enabled { background: #ffd98a; }
+  #start:disabled { opacity: 0.7; cursor: default; }
+  #message { margin: 0; padding: 4px 12px; color: #fbe9cb; background: #4a3a32cc; border-radius: 8px; font-size: 15px; }
+  #debug { position: fixed; top: 8px; right: 8px; margin: 0; padding: 6px 10px; font: 12px ui-monospace, monospace;
+    color: #fff; background: #000a; pointer-events: none; }
 </style>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
 <div id="sky"></div>
 <canvas id="view"></canvas>
+<canvas id="rings"></canvas>
 <svg id="car" aria-hidden="true"></svg>
+<div id="menu">
+  <button id="start" type="button" disabled>불러오는 중…</button>
+  <p id="message">잠시만 기다려 주세요</p>
+</div>
+<pre id="debug" hidden></pre>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

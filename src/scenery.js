@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // 창밖은 -z, 차의 앞쪽은 -x이므로 풍경은 +x로 움직인다. 카메라는 앞쪽으로 LOOK_AHEAD만큼 돌아 있다.
 // 땅 위의 것은 같은 속도로 움직이고 원근 때문에 가까울수록 화면에서 빨라진다.
 // 아주 먼 산과 구름만 더 느린 속도를 준다.
-const DRIVE = 11;
+export const DRIVE = 11;
 export const LOOK_AHEAD = THREE.MathUtils.degToRad(42);
 export const MAX_ASPECT = 2; // 이 비율까지 풍경이 끊기지 않게 넓이를 잡는다.
 

@@ -2,11 +2,23 @@ import * as THREE from 'three';
 import { createScenery, LOOK_AHEAD, MAX_ASPECT } from './scenery.js';
 import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
+import { fitPlayfield } from './playfield.js';
+import { createNotes } from './notes.js';
+import { loadSong } from './song.js';
+
+const CHART_URL = 'songs/small-towns/chart.osu';
+const debug = new URLSearchParams(location.search).has('debug');
 
 const canvas = document.getElementById('view');
+const rings = document.getElementById('rings');
 const car = document.getElementById('car');
+const menu = document.getElementById('menu');
+const button = document.getElementById('start');
+const message = document.getElementById('message');
+const info = document.getElementById('debug');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.autoClear = false;
 
 const FOV = 40;
 const scene = new THREE.Scene();
@@ -16,6 +28,10 @@ camera.position.set(0, 2.2, 0);
 camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에서 42% 높이에 온다.
 const scenery = createScenery(scene);
 
+let song = null;
+let notes = null;
+let worst = 0; // 개발용: 판정 시각의 중심 차이 최댓값(px)
+
 function resize() {
   const w = Math.max(innerWidth, 1), h = Math.max(innerHeight, 1);
   renderer.setSize(w, h, false);
@@ -24,23 +40,115 @@ function resize() {
   const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * Math.min(1, MAX_ASPECT / camera.aspect);
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tan));
   camera.updateProjectionMatrix();
-  drawCar(car, w, h, camera);
+  const { outline } = drawCar(car, w, h, camera);
+  if (notes) {
+    notes.resize(fitPlayfield(outline, w, h), w, h, renderer.getPixelRatio());
+    if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
+  }
 }
 addEventListener('resize', resize);
 resize();
 
-let time = 0;
+function showMenu(label, text) {
+  button.textContent = label;
+  message.textContent = text;
+  menu.hidden = false;
+}
+
+function pause() {
+  if (song?.state !== 'playing') return;
+  song.pause();
+  showMenu('이어서 달리기', '잠시 멈췄어요');
+}
+
+async function go() {
+  if (!song || menu.hidden) return;
+  if (song.state === 'idle') {
+    // 첫 노트가 나타날 시간은 남기고 시작한다.
+    await song.play(Math.max(100, notes.preempt - notes.playable[0].time) / 1000);
+    songTime = song.time();
+  } else if (song.state === 'paused') {
+    await song.resume();
+  } else {
+    return;
+  }
+  menu.hidden = true;
+}
+
+function fail(e) {
+  console.error(e);
+  showMenu('시작할 수 없어요', e.message);
+  button.disabled = true;
+}
+
+button.addEventListener('click', () => {
+  button.blur();
+  go().catch(fail);
+});
+addEventListener('keydown', (e) => {
+  if (e.repeat || e.target === button || (e.code !== 'Space' && e.code !== 'Escape')) return;
+  e.preventDefault();
+  if (song?.state === 'playing') pause();
+  else if (song?.state === 'paused') go().catch(fail);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause();
+});
+
+let time = 0; // 풍경의 시각(초)
+let songTime = 0;
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
-  // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
-  time += Math.min(Math.max(now - last, 0), 100) / 1000;
+  const state = song?.state ?? 'idle';
+  if (state === 'playing') {
+    // 달리는 동안은 풍경도 음악의 시각으로 움직인다.
+    const t = song.time();
+    time += Math.max(0, t - songTime);
+    songTime = t;
+  } else if (state !== 'paused') {
+    // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
+    time += Math.min(Math.max(now - last, 0), 100) / 1000;
+  }
   last = now;
   scenery.update(time);
+  if (state === 'playing' || state === 'paused') notes.update(songTime * 1000);
+  renderer.clear();
   renderer.render(scene, camera);
+  if (notes) {
+    renderer.clearDepth();
+    renderer.render(notes.overlay, camera);
+  }
+  if (debug && notes) {
+    info.textContent = `${state}  ${songTime.toFixed(3)}s  노트 ${notes.playable.length}개 (화면 ${notes.liveCount})`
+      + `\n판정 시각의 중심 차이 최대 ${worst.toFixed(4)}px  출력 지연 ${(song.latency * 1000).toFixed(1)}ms`;
+  }
 });
 
 // 주소 끝에 ?debug를 붙이면 콘솔에서 확인할 수 있다.
-if (new URLSearchParams(location.search).has('debug')) {
+if (debug) {
+  info.hidden = false;
   // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
-  window.longWay = { THREE, scene, camera, renderer, scenery, drawCar, loadChart, summarizeChart };
+  window.longWay = {
+    THREE, scene, camera, renderer, scenery, drawCar, loadChart, summarizeChart,
+    get song() { return song; },
+    get notes() { return notes; },
+    get songTime() { return songTime; },
+  };
 }
+
+async function load() {
+  const chart = await loadChart(CHART_URL);
+  const folder = CHART_URL.slice(0, CHART_URL.lastIndexOf('/') + 1);
+  const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename));
+  notes = createNotes(chart, scene, camera, rings);
+  if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
+  song = loaded;
+  song.onEnd = () => {
+    notes.clear();
+    showMenu('다시 출발하기', '도착했어요');
+  };
+  resize();
+  button.disabled = false;
+  showMenu('출발하기', '스페이스 키로 잠시 멈출 수 있어요');
+}
+load().catch(fail);
