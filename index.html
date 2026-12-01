@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Long Way Home</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #3a2d28; }
+  #sky { position: fixed; inset: 0;
+    background: linear-gradient(#7fa3b5 0%, #c9c3b0 24%, #f3cfa0 42%, #f2b583 54%, #f2b583 100%); }
+  canvas, #car { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #car { pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<div id="sky"></div>
+<canvas id="view"></canvas>
+<svg id="car" aria-hidden="true"></svg>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
