@@ -1,0 +1,6 @@
+osu file format v14
+[General]
+AudioFilename: a.mp3
+[HitObjects]
+1,1,100,1,0
+1,1,200

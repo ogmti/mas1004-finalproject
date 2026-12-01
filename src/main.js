@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createScenery, LOOK_AHEAD, MAX_ASPECT } from './scenery.js';
 import { drawCar } from './car.js';
+import { loadChart, summarizeChart } from './chart.js';
 
 const canvas = document.getElementById('view');
 const car = document.getElementById('car');
@@ -40,5 +41,6 @@ renderer.setAnimationLoop((now) => {
 
 // 주소 끝에 ?debug를 붙이면 콘솔에서 확인할 수 있다.
 if (new URLSearchParams(location.search).has('debug')) {
-  window.longWay = { THREE, scene, camera, renderer, scenery, drawCar };
+  // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
+  window.longWay = { THREE, scene, camera, renderer, scenery, drawCar, loadChart, summarizeChart };
 }

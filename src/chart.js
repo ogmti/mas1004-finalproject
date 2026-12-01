@@ -1,0 +1,114 @@
+// osu! 기본 모드(.osu) 채보를 읽는다. check.py의 parse_osu와 같은 규칙, 같은 오류 문구를 쓴다.
+// 둘 중 하나를 고치면 다른 쪽도 고치고 `python3 tests/compare.py`로 결과가 같은지 확인한다.
+
+export class ChartError extends Error {}
+
+const NUMBER = /^-?\d+(\.\d+)?$/;
+const INTEGER = /^-?\d+$/;
+const fail = (message) => { throw new ChartError(message); };
+
+// 슬라이더는 시작점 클릭 한 번으로 쓴다(plan.md C). 스피너는 읽어 두기만 한다.
+function noteType(bits, lineNo) {
+  if (bits & 128) fail(`${lineNo}번째 줄: 홀드 노트는 osu!mania 전용이라 쓸 수 없습니다.`);
+  if (bits & 1) return 'circle';
+  if (bits & 2) return 'slider';
+  if (bits & 8) return 'spinner';
+  return fail(`${lineNo}번째 줄: 알 수 없는 노트 종류(${bits})입니다.`);
+}
+
+export function parseOsu(text) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  if (!/^osu file format v\d+$/.test(lines[0].trim())) {
+    fail('osu! 채보 파일이 아닙니다. 첫 줄이 "osu file format v.."여야 합니다.');
+  }
+
+  const values = {}; // "섹션.키" → 값
+  const notes = [];
+  let section = '';
+  let sawHitObjects = false;
+
+  for (let i = 1; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const line = lines[i].trim();
+    if (line === '' || line.startsWith('//')) continue;
+    if (line.startsWith('[') && line.endsWith(']')) {
+      section = line.slice(1, -1);
+      if (section === 'HitObjects') sawHitObjects = true;
+      continue;
+    }
+    if (section === 'HitObjects') {
+      const parts = line.split(',').map((p) => p.trim());
+      if (parts.length < 5) fail(`${lineNo}번째 줄: 노트 줄의 칸 수가 모자랍니다.`);
+      const [x, y, time, type] = parts;
+      if (!NUMBER.test(x) || !NUMBER.test(y)) fail(`${lineNo}번째 줄: 노트 위치가 숫자가 아닙니다.`);
+      if (!NUMBER.test(time)) fail(`${lineNo}번째 줄: 노트 시각이 숫자가 아닙니다.`);
+      if (!INTEGER.test(type)) fail(`${lineNo}번째 줄: 노트 종류가 정수가 아닙니다.`);
+      notes.push({ time: Number(time), x: Number(x), y: Number(y), type: noteType(Number(type), lineNo), line: lineNo });
+    } else if (['General', 'Metadata', 'Difficulty'].includes(section)) {
+      const colon = line.indexOf(':');
+      if (colon > 0) values[`${section}.${line.slice(0, colon).trim()}`] = line.slice(colon + 1).trim();
+    }
+  }
+
+  const mode = values['General.Mode'] ?? '0';
+  if (mode !== '0') fail(`osu! 기본 모드 채보가 아닙니다(Mode: ${mode}). Mapperatorinator에서 gamemode=0으로 만들어 주세요.`);
+  const audioFilename = values['General.AudioFilename'] ?? '';
+  if (audioFilename === '') fail('[General]에 AudioFilename이 없습니다.');
+
+  // 오래된 채보는 AR이 없고 OD를 AR로 쓴다. 둘 다 없으면 osu! 기본값 5.
+  const arText = values['Difficulty.ApproachRate'] ?? values['Difficulty.OverallDifficulty'] ?? '5';
+  if (!NUMBER.test(arText)) fail(`ApproachRate가 숫자가 아닙니다(${arText}).`);
+  const approachRate = Number(arText);
+  if (approachRate < 0 || approachRate > 10) fail(`ApproachRate는 0~10이어야 합니다(${arText}).`);
+
+  if (!sawHitObjects) fail('[HitObjects] 섹션이 없습니다.');
+  if (notes.length === 0) fail('[HitObjects]에 노트가 하나도 없습니다.');
+
+  // 채보는 보통 시간순이지만, 아니어도 시간순으로 놓는다(같은 시각이면 파일 순서).
+  notes.sort((a, b) => a.time - b.time || a.line - b.line);
+
+  return {
+    audioFilename,
+    title: values['Metadata.Title'] ?? '',
+    version: values['Metadata.Version'] ?? '',
+    approachRate,
+    notes,
+  };
+}
+
+// check.py가 출력하는 값과 같은 요약. tests/compare.py가 두 결과를 비교한다.
+export function summarizeChart(chart) {
+  const { notes } = chart;
+  const byType = { circle: 0, slider: 0, spinner: 0 };
+  for (const n of notes) byType[n.type]++;
+  const xs = notes.map((n) => n.x), ys = notes.map((n) => n.y);
+
+  let minGap = null;
+  for (let i = 1; i < notes.length; i++) {
+    const gap = notes[i].time - notes[i - 1].time;
+    if (minGap === null || gap < minGap.ms) minGap = { ms: gap, at: notes[i - 1].time };
+  }
+
+  const outside = notes.filter((n) => n.x < 0 || n.x > 512 || n.y < 0 || n.y > 384).length;
+  return {
+    audioFilename: chart.audioFilename,
+    title: chart.title,
+    version: chart.version,
+    approachRate: chart.approachRate,
+    count: notes.length,
+    byType,
+    firstTime: notes[0].time,
+    lastTime: notes[notes.length - 1].time,
+    x: [Math.min(...xs), Math.max(...xs)],
+    y: [Math.min(...ys), Math.max(...ys)],
+    minGap,
+    outside,
+  };
+}
+
+// 게임에서 쓴다. 예: await loadChart('songs/곡/파일.osu')
+export async function loadChart(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new ChartError(`채보 파일을 열 수 없습니다(${res.status}): ${url}`);
+  return parseOsu(await res.text());
+}

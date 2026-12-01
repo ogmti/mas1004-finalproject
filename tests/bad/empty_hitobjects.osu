@@ -1,0 +1,5 @@
+osu file format v14
+[General]
+AudioFilename: a.mp3
+[HitObjects]
+// 비어 있음

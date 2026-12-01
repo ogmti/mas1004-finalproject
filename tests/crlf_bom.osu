@@ -1,0 +1,16 @@
+﻿osu file format v9
+// BOM, CRLF 줄바꿈, ApproachRate 없음(OD를 씀), 소수 위치, 시간순이 아닌 줄을 확인한다.
+[General]
+AudioFilename:song name.ogg
+
+[Metadata]
+Title:Old Format
+
+[Difficulty]
+OverallDifficulty:7.5
+
+[HitObjects]
+100.5,50,2000,1,0
+300,300.25,1000,1,0
+-20,400,3000,1,0
+200,200,1000,1,0
