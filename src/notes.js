@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { DRIVE, HIT, LANES, MIN_VISIBLE } from './road.js';
-
-// 채보 전체를 길가에 미리 세워 두고 풍경과 같은 속도로 흘려보낸다.
-// 물체 x(now) = 판정 x + 속도 * (now - 노트 시각). 화면 안에서 생기거나 커지지 않는다.
+import { DRIVE, HIT, HOLD_SPEED, MIN_VISIBLE, RAIL, ROWS, RUN, SHARE, WIRE, wireHeight } from './road.js';
+// 노트는 길가에 규칙적으로 늘어선 풍경(road.js의 ROWS) 중 하나가 빛나는 것이다.
+// 풍경과 같은 속도로 흐르므로 물체 x(now) = 판정 x + 속도 * (now - 노트 시각).
+// 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 그 위를 움직이는 점을 꾹 누른 채 따라 끈다.
 const MIN_PREEMPT = 900; // ms
 const RING_IN = 250, RING_OUT = 180; // 고리가 나타나고 사라지는 시간(ms)
+const LIGHT_OFF = 400; // 끝나고 이만큼 뒤에 불이 꺼진다(ms)
+const TAPS = ['bird', 'bale', 'tree', 'post', 'dash'];
+const HOLDS = ['wire', 'wireLow', 'rail'];
+const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 것(위 전선과 아래 전선)
+const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
+const WIRES = { wire: WIRE.top, wireLow: WIRE.low.top, bird: WIRE.top };
 
 export function approachTime(ar) {
   const ms = ar < 5 ? 1200 + 120 * (5 - ar) : 1200 - 150 * (ar - 5);
@@ -14,39 +20,44 @@ export function approachTime(ar) {
 const materials = new Map();
 function mat(color) {
   if (!materials.has(color)) {
-    materials.set(color, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.35, flatShading: true }));
+    materials.set(color, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.6, flatShading: true }));
   }
   return materials.get(color);
 }
 const BALL = new THREE.IcosahedronGeometry(1, 1);
+const ROUGH = new THREE.IcosahedronGeometry(1, 0);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const STEM = new THREE.CylinderGeometry(1, 1, 1, 6).translate(0, -0.5, 0); // 위쪽 끝이 원점
-const STEM_MAT = new THREE.MeshLambertMaterial({ color: 0x6a5140, flatShading: true });
-const flat = (points) => new THREE.ShapeGeometry(new THREE.Shape(points.map((p) => new THREE.Vector2(...p)))).rotateX(-Math.PI / 2);
-const ARROW = flat([[-1, 0], [-0.1, -1], [-0.1, -0.4], [1, -0.4], [1, 0.4], [-0.1, 0.4], [-0.1, 1]]);
-const DIAMOND = flat([[-1, 0], [0, -1], [1, 0], [0, 1]]);
-const STRIPE = flat([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
-const PAINT = 0xffe0a0;
+const DASH = new THREE.PlaneGeometry(2.1, 0.3).rotateX(-Math.PI / 2);
+const LIGHT = 0xffe6a8;
+const GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.35, depthWrite: false });
 
-// 중심이 원점이고 고리 반지름을 1로 본 물체. 도로 표식은 납작해 보이므로 앞뒤(z)로 늘인다.
+function makeGlow() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,220,150,0.8)');
+  grad.addColorStop(1, 'rgba(255,190,110,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false });
+}
+
+// 빛나는 부분. 중심이 원점(노트의 판정 위치)이다.
 const heads = {
-  lamp(add) {
-    add(BALL, 0xffe29a, [0, 0, 0], [0.5, 0.5, 0.5]);
-    add(BOX, 0x8a5a3c, [0, 0.5, 0], [0.8, 0.14, 0.8]);
+  dash(add) { add(DASH, LIGHT, [0, 0.005, 0], [1, 1, 1]); },
+  post(add) { add(BOX, 0xffb35c, [0, 0, 0.07], [0.12, 0.16, 0.03]); add.glow(0.9); },
+  tree(add) { add(BALL, LIGHT, [0, 0, 0], [0.3, 0.3, 0.3]); add(BOX, 0x6a4a35, [0, 0.33, 0], [0.24, 0.08, 0.24]); add.glow(1.7); },
+  bale(add) { add(BALL, LIGHT, [0, 0, 0], [0.32, 0.32, 0.32]); add(BOX, 0x6a4a35, [0, 0.35, 0], [0.26, 0.08, 0.26]); add.glow(1.9); },
+  bird(add) {
+    add(ROUGH, 0xfff0d4, [0, 0, 0], [0.26, 0.16, 0.16]);
+    add(ROUGH, 0xfff0d4, [-0.2, 0.08, 0], [0.1, 0.1, 0.1]);
+    add(BOX, 0xf2c48a, [-0.3, 0.07, 0], [0.08, 0.03, 0.03]);
+    add.glow(1.1);
   },
-  sign(add) {
-    add(BOX, 0xffc04d, [0, 0, 0], [0.95, 0.95, 0.1]).rotation.z = Math.PI / 4;
-    add(BOX, 0xd8643f, [0, 0, 0.06], [0.6, 0.14, 0.06]);
-  },
-  arrow(add) { add(ARROW, PAINT, [0, 0, 0], [0.8, 1, 1.3]); },
-  diamond(add) { add(DIAMOND, PAINT, [0, 0, 0], [0.75, 1, 1.4]); },
-  crosswalk(add) {
-    for (const x of [-0.6, 0, 0.6]) add(STRIPE, PAINT, [x, 0, 0], [0.34, 1, 2.6]);
-  },
-  bar(add) { add(STRIPE, PAINT, [0, 0, 0], [0.6, 1, 2.6]); },
 };
 
-// scene: 풍경. 줄기는 풍경에 넣어 나무 뒤로 가려지게 하고, 물체는 풍경 위에 따로 그려 늘 보이게 한다.
+// scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
 export function createNotes(chart, scene, camera, ringCanvas) {
   const playable = chart.notes.filter((n) => n.type !== 'spinner');
   const preempt = approachTime(chart.approachRate);
@@ -55,13 +66,18 @@ export function createNotes(chart, scene, camera, ringCanvas) {
   const sun = new THREE.DirectionalLight(0xffe0b0, 1.6);
   sun.position.set(2, 3, 4);
   overlay.add(sun);
+  const glow = makeGlow();
   const g2 = ringCanvas.getContext('2d');
 
   let viewW = 1, viewH = 1, dpr = 1, outline = [];
-  let laneInfo = [];
-  let placed = []; // 노트 번호 → { lane, hitX, goal, moved, shifted, tight }
-  const live = new Map(); // 노트 번호 → { head, stem }
+  let phase = 0; // 풍경이 노트보다 앞서 달린 거리. 줄의 물체 위치가 이만큼 밀린다.
+  let rowInfo = {};
+  let placed = []; // 노트 번호 → { kind, xi(시작점의 ξ), hitX, goal, relaxed, tight, hold: { L, d1, d, slides } }
+  const live = new Map(); // 노트 번호 → { head, bead }
   const v3 = new THREE.Vector3();
+
+  // 길이(ms)를 거리로
+  const dist = (ms) => (DRIVE * ms) / 1000;
 
   // 3D 점의 화면 위치와, 거기서 길이 1의 픽셀 크기
   function project(x, y, z) {
@@ -72,11 +88,10 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     return { x: ((v3.x + 1) / 2) * viewW, y: ((1 - v3.y) / 2) * viewH, unit };
   }
 
-  // 줄 위에서 화면 가로 위치가 frac(0~1)인 점의 x
-  function solveX(lane, frac) {
-    const c = frac * 2 - 1;
-    const k = c * camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const a = new THREE.Vector3(0, lane.height, -lane.depth).applyMatrix4(camera.matrixWorldInverse);
+  // 높이 y, 거리 depth인 선 위에서 화면 가로 위치가 frac(0~1)인 점의 x
+  function solveX(y, depth, frac) {
+    const k = (frac * 2 - 1) * camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const a = new THREE.Vector3(0, y, -depth).applyMatrix4(camera.matrixWorldInverse);
     const d = new THREE.Vector3(1, 0, 0).transformDirection(camera.matrixWorldInverse);
     return -(a.x + k * a.z) / (d.x + k * d.z);
   }
@@ -92,96 +107,193 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     return inside;
   }
 
-  function measureLane(lane) {
-    const from = solveX(lane, 0) - 2 * lane.ring - 2; // 왼쪽 화면 밖
-    const to = solveX(lane, 1) + 3 * lane.ring + 1; // 오른쪽 화면 밖
-    // 창에 처음 보이는 곳
-    let enter = from;
+  // 노트 좌표 ξ(곡의 0초에 있던 x)에서의 높이
+  function heightAt(kind, xi) {
+    if (kind in WIRES) {
+      const u = ((((xi - phase) / WIRE.spacing) % 1) + 1) % 1;
+      return wireHeight(u, WIRES[kind]) + (kind === 'bird' ? 0.14 : 0);
+    }
+    return ROWS[kind].height;
+  }
+  const pointAt = (kind, xi, now) => project(xi + dist(now), heightAt(kind, xi), -ROWS[kind].depth);
+
+  function measureRow(kind) {
+    const row = ROWS[kind];
+    const y = kind in WIRES ? WIRES[kind] - WIRE.sag / 6 : row.height;
+    const from = solveX(y, row.depth, 0) - 3 * row.ring - 2; // 왼쪽 화면 밖
+    const to = solveX(y, row.depth, 1) + 3 * row.ring + 1; // 오른쪽 화면 밖
+    let enter = from; // 창에 처음 보이는 곳
     for (let x = from; x < to; x += 0.02) {
-      const p = project(x, lane.height, -lane.depth);
+      const p = project(x, y, -row.depth);
       if (visible(p.x, p.y)) { enter = x; break; }
     }
-    return { from, to, enter };
+    return { y, from, to, enter, left: Math.max(solveX(y, row.depth, HIT.left), enter + DRIVE * MIN_VISIBLE), right: solveX(y, row.depth, HIT.right) };
   }
 
-  // 모든 노트의 줄과 위치를 시간순으로 정한다. 같은 창 크기에서는 늘 같은 결과가 나온다.
+  // 끄는 점의 ξ. 시작점에서 왼쪽(차가 가는 쪽)으로 움직이고, 반복이면 되돌아온다.
+  function beadXi(p, now) {
+    const { L, d1, d } = p.hold;
+    const s = Math.min(Math.max(now - p.time, 0), d) / d1;
+    const k = Math.min(Math.floor(s), p.hold.slides - 1);
+    const f = s - k;
+    return p.xi - (k % 2 === 0 ? f : 1 - f) * L;
+  }
+
+  // 노트마다 종류와 물체를 시간순으로 정한다. 같은 창 크기와 같은 phase에서는 늘 같은 결과가 나온다.
   function layout() {
-    laneInfo = LANES.map(measureLane);
+    rowInfo = Object.fromEntries(Object.keys(ROWS).map((k) => [k, measureRow(k)]));
     placed = [];
-    const at = (p, i, now) => {
-      const lane = LANES[p.lane];
-      return project(p.hitX + (DRIVE * (now - playable[i].time)) / 1000, lane.height, -lane.depth);
-    };
-    // 두 노트 중 하나의 판정 순간에 고리가 겹치는지
-    const clash = (p, i, q, j) => [playable[i].time, playable[j].time].some((t) => {
-      const a = at(p, i, t), b = at(q, j, t);
-      return Math.hypot(a.x - b.x, a.y - b.y) < (a.unit + b.unit) * LANES[p.lane].ring;
-    });
-    const free = (p, i) => {
-      const spot = at(p, i, playable[i].time);
-      if (!visible(spot.x, spot.y)) return false; // 판정 순간에 창틀에 가려지는 자리
-      for (let j = i - 1; j >= 0 && playable[i].time - playable[j].time < 4000; j--) {
-        if (placed[j].lane === p.lane && clash(p, i, placed[j], j)) return false;
-      }
-      return true;
-    };
-    playable.forEach((note, i) => {
-      const home = LANES.findIndex((l) => note.y < l.until);
-      const order = LANES.map((_, k) => k).sort((a, b) => Math.abs(a - home) - Math.abs(b - home) || b - a);
-      const base = HIT.left + (HIT.right - HIT.left) * THREE.MathUtils.clamp(note.x / 512, 0, 1);
-      const make = (lane, shift) => {
-        const { enter } = laneInfo[lane];
-        const frac = THREE.MathUtils.clamp(base + shift, HIT.left, HIT.right);
-        const want = solveX(LANES[lane], frac);
-        const right = solveX(LANES[lane], HIT.right);
-        const hitX = Math.min(right, Math.max(want, enter + DRIVE * MIN_VISIBLE));
-        // goal: 정한 화면 가로 위치. 보이는 시간 때문에 옮겼으면 옮긴 위치
-        const goal = hitX === want ? frac : project(hitX, LANES[lane].height, -LANES[lane].depth).x / viewW;
-        return { lane, hitX, goal, moved: lane !== home, shifted: shift !== 0, tight: false };
-      };
-      const steps = [0];
-      for (let s = 0.02; s <= HIT.right - HIT.left; s += 0.02) steps.push(s, -s);
-      for (const shift of steps) {
-        for (const lane of order) {
-          const p = make(lane, shift);
-          if (free(p, i)) { placed.push(p); return; }
+    const counts = Object.fromEntries(Object.keys(ROWS).map((k) => [family(k), 0]));
+    const used = new Set();
+    const cap = (kind) => Math.floor((ROWS[kind].share ?? SHARE) * playable.length);
+    const full = (kind) => counts[family(kind)] >= cap(kind);
+
+    // 같은 선 위의 다른 노트와 겹치는지
+    const clash = (p) => {
+      const span = (q) => (q.hold ? [q.xi - q.hold.L - 0.5, q.xi + 0.5] : [q.xi - 0.6, q.xi + 0.6]);
+      const [a0, a1] = span(p);
+      for (let j = placed.length - 1; j >= 0 && p.time - placed[j].time < 6000; j--) {
+        const q = placed[j];
+        if (group(q.kind) !== group(p.kind)) continue;
+        const [b0, b1] = span(q);
+        // 같은 줄에서 빛나는 구간이 겹치거나, 새가 빛나는 전선 위에 앉는 경우
+        const sameLine = q.kind === p.kind || (q.kind === 'bird' && p.kind === 'wire') || (p.kind === 'bird' && q.kind === 'wire');
+        if (sameLine && a0 < b1 && b0 < a1) return true;
+        // 두 노트 중 하나의 판정 순간에 고리가 겹치는지
+        for (const t of [p.time, q.time]) {
+          const a = pointAt(p.kind, p.hold ? beadXi(p, t) : p.xi, t);
+          const b = pointAt(q.kind, q.hold ? beadXi(q, t) : q.xi, t);
+          if (Math.hypot(a.x - b.x, a.y - b.y) < a.unit * ROWS[p.kind].ring + b.unit * ROWS[q.kind].ring) return true;
         }
       }
-      placed.push({ ...make(home, 0), tight: true });
-    });
-  }
+      return false;
+    };
+    // 판정 순간(끌기는 끝날 때까지)에 창 안에 보이는지
+    const seen = (p) => {
+      const end = p.hold ? p.time + p.hold.d : p.time;
+      for (let t = p.time; t <= end; t += 50) {
+        const q = pointAt(p.kind, p.hold ? beadXi(p, t) : p.xi, t);
+        if (!visible(q.x, q.y)) return false;
+      }
+      const q = pointAt(p.kind, p.hold ? beadXi(p, end) : p.xi, end);
+      return visible(q.x, q.y);
+    };
+    const onRail = (xi, L) => {
+      const s = (((xi - phase) % RAIL.period) + RAIL.period) % RAIL.period;
+      return s <= RAIL.length - 1.5 && s - L >= 0.5;
+    };
 
-  function positionX(i, now) {
-    return placed[i].hitX + (DRIVE * (now - playable[i].time)) / 1000;
+    // 이 종류에서 놓을 수 있는 자리를, 채보의 x에 가까운 것부터
+    function spots(kind, note, base, L) {
+      const row = ROWS[kind], info = rowInfo[kind];
+      const t = dist(note.time);
+      const want = THREE.MathUtils.clamp(solveX(info.y, row.depth, base), info.left, info.right);
+      const xs = [];
+      if (row.spacing) {
+        const first = Math.ceil((info.left - t - phase) / row.spacing);
+        const last = Math.floor((info.right - t - phase) / row.spacing);
+        for (let k = first; k <= last; k++) xs.push({ xi: k * row.spacing + phase, key: `${kind}:${k}` });
+      } else {
+        for (let x = info.left; x <= info.right; x += 0.5) xs.push({ xi: x - t, key: null });
+      }
+      return xs
+        .filter(({ xi }) => kind !== 'rail' || onRail(xi, L))
+        .sort((a, b) => Math.abs(a.xi + t - want) - Math.abs(b.xi + t - want));
+    }
+
+    // relaxed: 종류 규칙(F)을 무시한다. crowded: 다른 노트와 겹쳐도 놓는다.
+    function tryPlace(note, kinds, relaxed, crowded = false) {
+      const base = HIT.left + (HIT.right - HIT.left) * THREE.MathUtils.clamp(note.x / 512, 0, 1);
+      const rank = (THREE.MathUtils.clamp(note.y, 0, 384) / 384) * 4;
+      const recent = placed.slice(-RUN).map((p) => family(p.kind));
+      const order = kinds
+        .filter((k) => relaxed || (!full(k) && !(recent.length === RUN && recent.every((r) => r === family(k)))))
+        .sort((a, b) => Math.abs(ROWS[a].rank - rank) - Math.abs(ROWS[b].rank - rank) || counts[family(a)] - counts[family(b)]);
+      for (const kind of order) {
+        let hold = null;
+        if (note.type === 'slider') {
+          const d = note.endTime - note.time, d1 = d / note.slides;
+          hold = { d, d1, slides: note.slides, L: HOLD_SPEED * dist(d1) };
+        }
+        for (const { xi, key } of spots(kind, note, base, hold?.L ?? 0)) {
+          if (key && used.has(key)) continue;
+          const p = { kind, xi, time: note.time, hold, hitX: xi + dist(note.time), relaxed, tight: crowded };
+          if (!seen(p) || (!crowded && clash(p))) continue;
+          p.goal = pointAt(kind, xi, note.time).x / viewW;
+          if (key) used.add(key);
+          return p;
+        }
+      }
+      return null;
+    }
+
+    playable.forEach((note) => {
+      const kinds = note.type === 'slider' ? HOLDS : TAPS;
+      let p = tryPlace(note, kinds, false) ?? tryPlace(note, kinds, true) ?? tryPlace(note, kinds, true, true);
+      if (!p) {
+        // 놓을 곳이 없으면 겹치더라도 길가 반사봉에 둔다(개수를 출력해 알린다).
+        const kind = kinds === HOLDS ? 'wire' : 'post';
+        const info = rowInfo[kind];
+        const xi = info.right - dist(note.time);
+        p = { kind, xi, time: note.time, hitX: info.right, goal: HIT.right, tight: true, hold: null };
+        if (note.type === 'slider') {
+          const d = note.endTime - note.time;
+          p.hold = { d, d1: d / note.slides, slides: note.slides, L: HOLD_SPEED * dist(d / note.slides) };
+        }
+      }
+      counts[family(p.kind)]++;
+      placed.push(p);
+    });
   }
 
   function spawn(i) {
-    const lane = LANES[placed[i].lane];
+    const p = placed[i];
+    const row = ROWS[p.kind];
     const head = new THREE.Group();
-    const add = (geometry, color, pos, scale) => {
-      const m = new THREE.Mesh(geometry, mat(color));
-      m.position.set(...pos);
-      m.scale.set(...scale);
-      head.add(m);
-      return m;
-    };
-    heads[lane.kinds[i % lane.kinds.length]](add);
-    head.scale.setScalar(lane.ring);
-    overlay.add(head);
-    let stem = null;
-    if (lane.height > 0.1) {
-      head.rotation.y = camera.rotation.y * 0.6;
-      stem = new THREE.Mesh(STEM, STEM_MAT);
-      stem.scale.set(0.07, lane.height, 0.07);
-      scene.add(stem);
+    let bead = null;
+    if (p.hold) {
+      // 빛나는 구간: ξ 좌표로 만들고 통째로 흘려보낸다.
+      const points = [];
+      const n = Math.max(8, Math.ceil(p.hold.L * 3));
+      for (let k = 0; k <= n; k++) {
+        const xi = p.xi - (k / n) * p.hold.L;
+        points.push(new THREE.Vector3(xi, heightAt(p.kind, xi), -row.depth));
+      }
+      const curve = new THREE.CatmullRomCurve3(points);
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.05, 6), mat(LIGHT)));
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.16, 8), GLOW_MAT));
+      bead = new THREE.Group();
+      const ball = new THREE.Mesh(BALL, mat(0xfff4dc));
+      ball.scale.setScalar(0.2);
+      bead.add(ball);
+      const light = new THREE.Sprite(glow);
+      light.scale.setScalar(1.1);
+      bead.add(light);
+      overlay.add(bead);
+    } else {
+      const add = (geometry, color, pos, scale) => {
+        const m = new THREE.Mesh(geometry, mat(color));
+        m.position.set(...pos);
+        m.scale.set(...scale);
+        head.add(m);
+        return m;
+      };
+      add.glow = (size) => {
+        const s = new THREE.Sprite(glow);
+        s.scale.setScalar(size);
+        s.renderOrder = -1;
+        head.add(s);
+      };
+      heads[p.kind](add);
     }
-    live.set(i, { head, stem });
+    overlay.add(head);
+    live.set(i, { head, bead });
   }
 
   function remove(i) {
     const n = live.get(i);
     overlay.remove(n.head);
-    if (n.stem) scene.remove(n.stem);
+    if (n.bead) overlay.remove(n.bead);
     live.delete(i);
   }
 
@@ -192,33 +304,42 @@ export function createNotes(chart, scene, camera, ringCanvas) {
 
   // now: 곡의 시각(ms)
   function update(now) {
-    playable.forEach((_, i) => {
-      const { from, to } = laneInfo[placed[i].lane];
-      const x = positionX(i, now);
-      if (x < from || x > to) {
+    placed.forEach((p, i) => {
+      const { from, to } = rowInfo[p.kind];
+      const right = p.xi + dist(now), left = right - (p.hold?.L ?? 0);
+      if (right < from || left > to) {
         if (live.has(i)) remove(i);
         return;
       }
       if (!live.has(i)) spawn(i);
-      const lane = LANES[placed[i].lane];
-      const { head, stem } = live.get(i);
-      head.position.set(x, lane.height, -lane.depth);
-      if (stem) stem.position.copy(head.position);
+      const { head, bead } = live.get(i);
+      // 끝난 노트는 불이 꺼진다. 풍경의 물체는 그대로 지나간다.
+      const lit = now <= (p.hold ? p.time + p.hold.d : p.time) + LIGHT_OFF;
+      head.visible = lit;
+      if (bead) bead.visible = lit;
+      if (p.hold) {
+        head.position.x = dist(now);
+        const xi = beadXi(p, now);
+        bead.position.set(xi + dist(now), heightAt(p.kind, xi), -ROWS[p.kind].depth);
+      } else {
+        head.position.set(p.xi + dist(now), heightAt(p.kind, p.xi), -ROWS[p.kind].depth);
+      }
     });
     drawRings(now);
   }
 
-  // 고리는 물체에 붙어 함께 움직인다.
+  // 고리는 물체(끌기는 움직이는 점)에 붙어 함께 움직인다.
   function drawRings(now) {
     g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     g2.clearRect(0, 0, viewW, viewH);
     // 먼저 칠 노트가 위에 오도록 늦은 것부터 그린다.
     for (const i of [...live.keys()].sort((a, b) => b - a)) {
-      const dt = now - playable[i].time;
-      if (dt < -preempt || dt > RING_OUT) continue;
-      const lane = LANES[placed[i].lane];
-      const { x, y, unit } = project(positionX(i, now), lane.height, -lane.depth);
-      const r = unit * lane.ring;
+      const p = placed[i];
+      const end = p.hold ? p.time + p.hold.d : p.time;
+      const dt = now - p.time;
+      if (dt < -preempt || now > end + RING_OUT) continue;
+      const { x, y, unit } = pointAt(p.kind, p.hold ? beadXi(p, now) : p.xi, now);
+      const r = unit * ROWS[p.kind].ring;
       const ring = (radius, color, width) => {
         g2.beginPath();
         g2.arc(x, y, radius, 0, Math.PI * 2);
@@ -226,7 +347,7 @@ export function createNotes(chart, scene, camera, ringCanvas) {
         g2.lineWidth = width;
         g2.stroke();
       };
-      g2.globalAlpha = dt < 0 ? Math.min(1, (dt + preempt) / RING_IN) : 1 - dt / RING_OUT;
+      g2.globalAlpha = dt < 0 ? Math.min(1, (dt + preempt) / RING_IN) : now <= end ? 1 : 1 - (now - end) / RING_OUT;
       ring(r, 'rgba(90, 52, 36, 0.35)', 5);
       ring(r, 'rgba(255, 244, 220, 0.9)', 2.5);
       if (dt < 0) ring(r * (1 + 1.8 * (-dt / preempt)), 'rgba(255, 238, 205, 0.8)', 2);
@@ -240,15 +361,25 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     overlay,
     update,
     clear,
-    get live() { return live; },
-    get placed() { return placed; },
-    get liveCount() { return live.size; },
     project,
     visible,
+    beadXi,
+    pointAt,
+    get live() { return live; },
+    get placed() { return placed; },
+    get rowInfo() { return rowInfo; },
+    get liveCount() { return live.size; },
 
-    // 첫 물체가 창밖에서 들어오려면 곡보다 몇 초 먼저 달려야 하는지
+    // 지금 배치에서, 모든 물체가 창밖에서 들어오려면 곡보다 몇 초 먼저 달려야 하는지
     leadTime() {
-      return Math.max(0, ...playable.map((n, i) => (placed[i].hitX - laneInfo[placed[i].lane].from) / DRIVE - n.time / 1000));
+      return Math.max(...placed.map((p) => (p.hitX - rowInfo[p.kind].from) / DRIVE - p.time / 1000));
+    },
+
+    // 곡을 시작할 때 풍경이 노트보다 앞서 달린 거리. 줄의 물체 위치가 정해진다.
+    setPhase(value) {
+      phase = value;
+      clear();
+      layout();
     },
 
     resize(newOutline, w, h, ratio) {
@@ -262,13 +393,14 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       layout();
     },
 
-    // 개발용: 모든 노트를 판정 시각에 놓고, 정한 위치와 물체 중심의 화면 거리(px)와 보이는 시간을 잰다.
+    // 개발용: 모든 노트를 판정 시각에 놓고, 정한 위치와 화면 중심의 거리(px)를 잰다.
     measure() {
-      const results = playable.map((note, i) => {
-        update(note.time);
-        const p = live.get(i).head.getWorldPosition(new THREE.Vector3()).project(camera);
-        const px = Math.abs((p.x + 1) / 2 - placed[i].goal) * viewW;
-        return { i, ...placed[i], px, frac: (p.x + 1) / 2, shown: (placed[i].hitX - laneInfo[placed[i].lane].enter) / DRIVE };
+      const results = placed.map((p, i) => {
+        update(p.time);
+        const n = live.get(i);
+        const w = (p.hold ? n.bead : n.head).getWorldPosition(new THREE.Vector3()).project(camera);
+        const px = Math.abs((w.x + 1) / 2 - p.goal) * viewW;
+        return { i, kind: p.kind, px, relaxed: !!p.relaxed, tight: !!p.tight, shown: (p.hitX - rowInfo[p.kind].enter) / DRIVE };
       });
       clear();
       return results;

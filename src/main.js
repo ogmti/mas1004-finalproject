@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createScenery, LOOK_AHEAD, MAX_ASPECT } from './scenery.js';
+import { DRIVE } from './road.js';
 import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
@@ -63,9 +64,19 @@ function pause() {
 async function go() {
   if (!song || menu.hidden) return;
   if (song.state === 'idle') {
-    // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다.
-    await song.play(Math.max(0.1, notes.leadTime()));
+    // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다. 그 시간에 따라 물체 자리가 바뀌므로 몇 번 맞춰 본다.
+    let lead = 0.1;
+    for (let k = 0; k < 4; k++) {
+      notes.setPhase(DRIVE * (time + lead));
+      const need = notes.leadTime() + 0.3;
+      if (need <= lead) break;
+      lead = need;
+    }
+    await song.play(lead);
     songTime = song.time();
+    // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
+    notes.setPhase(DRIVE * (time - songTime));
+    if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
   } else if (song.state === 'paused') {
     await song.resume();
   } else {

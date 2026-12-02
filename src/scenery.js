@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DRIVE, ROAD } from './road.js';
+import { DRIVE, RAIL, ROAD, ROWS, WIRE } from './road.js';
 
 // 창밖은 -z, 차의 앞쪽은 -x이므로 풍경은 +x로 움직인다. 카메라는 앞쪽으로 LOOK_AHEAD만큼 돌아 있다.
 // 땅 위의 것은 같은 속도로 움직이고 원근 때문에 가까울수록 화면에서 빨라진다.
@@ -31,6 +31,11 @@ const CLOUD = new THREE.IcosahedronGeometry(1, 1);
 const CLOUD_MAT = new THREE.MeshBasicMaterial({ color: 0xfbe3c8, fog: false });
 const PINE = new THREE.ConeGeometry(1, 1, 6);
 const ROOF = new THREE.CylinderGeometry(0, 0.71, 1, 4).rotateY(Math.PI / 4);
+const BALE = new THREE.CylinderGeometry(1, 1, 1, 10);
+// 도로에 그린 화살표. 차가 가는 방향(-x)을 가리키고, 실제처럼 가는 방향으로 길다.
+const ARROW = new THREE.ShapeGeometry(new THREE.Shape(
+  [[-2.5, 0], [-1.4, -0.45], [-1.4, -0.16], [2.5, -0.16], [2.5, 0.16], [-1.4, 0.16], [-1.4, 0.45]].map((p) => new THREE.Vector2(...p)),
+)).rotateX(-Math.PI / 2);
 
 function add(group, geometry, color, [x, y, z], [sx, sy, sz], fog = true) {
   const mesh = new THREE.Mesh(geometry, mat(color, fog));
@@ -74,14 +79,45 @@ function pole(spacing) {
   add(g, BOX, 0x6b5a4c, [0, 7.4, 0], [0.14, 0.14, 1.4]);
   // 다음 전봇대까지 처진 전선
   const lineMat = new THREE.LineBasicMaterial({ color: 0x57483f });
-  for (const [y, z] of [[8.25, -0.8], [8.25, 0.8], [7.45, 0.5]]) {
+  for (const [y, z] of [[WIRE.top, -0.8], [WIRE.top, 0.8], [WIRE.low.top, 0.5]]) {
     const points = [];
     for (let i = 0; i <= 10; i++) {
       const u = i / 10;
-      points.push(new THREE.Vector3(u * spacing, y - 4 * 0.9 * u * (1 - u), z));
+      points.push(new THREE.Vector3(u * spacing, y - WIRE.sag * u * (1 - u), z));
     }
     g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), lineMat));
   }
+  return g;
+}
+
+// 길가에 같은 종류로 심은 가로수
+function roadTree() {
+  const g = new THREE.Group();
+  add(g, TRUNK, 0x6a4a35, [0, 1.2, 0], [0.22, 2.4, 0.22]);
+  add(g, LEAF, pick([0x8a8f45, 0x7f8a44, 0x95924a]), [0, 3.3, 0], [1.4, 1.3, 1.4]).rotation.y = rand(0, 6);
+  return g;
+}
+
+// 들판에 누워 있는 둥근 건초더미
+function bale() {
+  const g = new THREE.Group();
+  add(g, BALE, 0xd9b45e, [0, 0.7, 0], [0.7, 0.9, 0.7]).rotation.x = Math.PI / 2;
+  return g;
+}
+
+function railPiece() {
+  const g = new THREE.Group();
+  add(g, BOX, 0xbfb5a6, [0, RAIL.height, 0], [2.02, 0.22, 0.06]);
+  add(g, BOX, 0x8f8579, [0, RAIL.height / 2, -0.06], [0.08, RAIL.height, 0.08]);
+  return g;
+}
+
+// 차가 다가오는 쪽(+x)을 보는 길 안내 표지판
+function sign() {
+  const g = new THREE.Group();
+  add(g, BOX, 0x8f8579, [0, 1, 0], [0.08, 2, 0.08]);
+  add(g, BOX, 0x4f7a5e, [0.06, 1.9, 0], [0.05, 0.7, 1.3]);
+  add(g, BOX, 0xe9dcc6, [0.09, 1.9, 0], [0.01, 0.08, 0.9]);
   return g;
 }
 
@@ -184,20 +220,37 @@ export function createScenery(scene) {
   row(mid, 16, 880, (x, w) => put(mid, tree(), x + rand(-7, 7), 0, rand(-125, -50), w));
 
   const near = layer('trees', DRIVE, 30);
-  row(near, 22, 264, (x, w) => put(near, pole(22), x, 0, -15, w));
+  row(near, WIRE.spacing, 264, (x, w) => put(near, pole(WIRE.spacing), x, 0, -WIRE.depth - 0.8, w));
   row(near, 13, 234, (x, w) => put(near, tree(), x + rand(-5, 5), 0, rand(-34, -21), w));
 
+  // 노트가 될 수 있는 줄(road.js의 ROWS)은 흔들지 않고 정확히 같은 간격으로 놓는다.
+  const field = layer('field', DRIVE, 10);
+  row(field, ROWS.bale.spacing, 140, (x, w) => put(field, bale(), x, 0, -ROWS.bale.depth, w));
+
+  const signs = layer('signs', DRIVE, 10);
+  row(signs, 150, 300, (x, w) => put(signs, sign(), x + 75, 0, -ROAD.far - 0.7, w));
+
   const side = layer('roadside', DRIVE, 10);
-  // 도로의 차선
-  row(side, 5, 120, (x, w) => {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.16).rotateX(-Math.PI / 2), mat(0xd9cbb4));
-    put(side, dash, x, 0, -ROAD.lines[1], w);
+  row(side, ROWS.tree.spacing, 120, (x, w) => put(side, roadTree(), x, 0, -ROWS.tree.depth, w));
+  // 도로의 차선과, 가까운 차선에 드물게 그려진 화살표(모두 차가 가는 방향)
+  row(side, ROWS.dash.spacing, 120, (x, w) => {
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(2, 0.16).rotateX(-Math.PI / 2), mat(0xd9cbb4));
+    put(side, dash, x, 0, -ROWS.dash.depth, w);
   });
-  row(side, 5, 120, (x, w) => {
+  row(side, 60, 120, (x, w) => {
+    const arrow = new THREE.Mesh(ARROW, mat(0xd9cbb4));
+    put(side, arrow, x + 30, 0, -(ROAD.lines[0] + ROAD.lines[1]) / 2, w);
+  });
+  // 가드레일: RAIL.period마다 RAIL.length만큼. 화면 밖에서만 돌아가도록 짧은 토막으로 나눈다.
+  row(side, 2, RAIL.period, (x, w) => {
+    if (x >= RAIL.length) return;
+    put(side, railPiece(), x, 0, -RAIL.depth, w);
+  });
+  row(side, ROWS.post.spacing, 120, (x, w) => {
     const g = new THREE.Group();
     add(g, BOX, 0xe9dcc6, [0, 0.35, 0], [0.12, 0.7, 0.12]);
     add(g, BOX, 0xd8803f, [0, 0.6, 0.07], [0.1, 0.12, 0.02]);
-    put(side, g, x, 0, -ROAD.far - 0.4, w);
+    put(side, g, x, 0, -ROWS.post.depth, w);
   });
   row(side, 0.5, 120, (x, w) => {
     const g = new THREE.Group();

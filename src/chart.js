@@ -24,6 +24,7 @@ export function parseOsu(text) {
 
   const values = {}; // "섹션.키" → 값
   const notes = [];
+  const timing = []; // { time, beatLength }
   let section = '';
   let sawHitObjects = false;
 
@@ -43,7 +44,19 @@ export function parseOsu(text) {
       if (!NUMBER.test(x) || !NUMBER.test(y)) fail(`${lineNo}번째 줄: 노트 위치가 숫자가 아닙니다.`);
       if (!NUMBER.test(time)) fail(`${lineNo}번째 줄: 노트 시각이 숫자가 아닙니다.`);
       if (!INTEGER.test(type)) fail(`${lineNo}번째 줄: 노트 종류가 정수가 아닙니다.`);
-      notes.push({ time: Number(time), x: Number(x), y: Number(y), type: noteType(Number(type), lineNo), line: lineNo });
+      const note = { time: Number(time), x: Number(x), y: Number(y), type: noteType(Number(type), lineNo), line: lineNo };
+      if (note.type === 'slider') {
+        if (parts.length < 8) fail(`${lineNo}번째 줄: 슬라이더 줄의 칸 수가 모자랍니다.`);
+        if (!INTEGER.test(parts[6]) || Number(parts[6]) < 1) fail(`${lineNo}번째 줄: 슬라이더 반복 횟수가 1 이상의 정수가 아닙니다.`);
+        if (!NUMBER.test(parts[7]) || Number(parts[7]) <= 0) fail(`${lineNo}번째 줄: 슬라이더 길이가 양수가 아닙니다.`);
+        note.slides = Number(parts[6]);
+        note.length = Number(parts[7]);
+      }
+      notes.push(note);
+    } else if (section === 'TimingPoints') {
+      const parts = line.split(',').map((p) => p.trim());
+      if (parts.length < 2 || !NUMBER.test(parts[0]) || !NUMBER.test(parts[1])) fail(`${lineNo}번째 줄: 타이밍 포인트가 숫자가 아닙니다.`);
+      timing.push({ time: Number(parts[0]), beatLength: Number(parts[1]) });
     } else if (['General', 'Metadata', 'Difficulty'].includes(section)) {
       const colon = line.indexOf(':');
       if (colon > 0) values[`${section}.${line.slice(0, colon).trim()}`] = line.slice(colon + 1).trim();
@@ -66,6 +79,24 @@ export function parseOsu(text) {
 
   // 채보는 보통 시간순이지만, 아니어도 시간순으로 놓는다(같은 시각이면 파일 순서).
   notes.sort((a, b) => a.time - b.time || a.line - b.line);
+
+  // 슬라이더가 끝나는 시각 = 길이 / (SliderMultiplier * 100 * 속도 배율) * 한 박 * 반복 횟수
+  const sliders = notes.filter((n) => n.type === 'slider');
+  if (sliders.length > 0) {
+    const multText = values['Difficulty.SliderMultiplier'] ?? '1.4';
+    if (!NUMBER.test(multText) || Number(multText) <= 0) fail(`SliderMultiplier가 양수가 아닙니다(${multText}).`);
+    const beats = timing.filter((t) => t.beatLength > 0);
+    if (beats.length === 0) fail('[TimingPoints]에 박자가 없어 슬라이더 길이를 알 수 없습니다.');
+    for (const n of sliders) {
+      // 노트 시각 이전의 마지막 박자. 없으면 첫 박자. 음수 beatLength는 속도 배율(-100/값).
+      let beatLength = beats[0].beatLength, speed = 1;
+      for (const t of timing) {
+        if (t.time > n.time) break;
+        if (t.beatLength > 0) { beatLength = t.beatLength; speed = 1; } else speed = Math.min(10, Math.max(0.1, -100 / t.beatLength));
+      }
+      n.endTime = n.time + (n.length / (Number(multText) * 100 * speed)) * beatLength * n.slides;
+    }
+  }
 
   return {
     audioFilename,
@@ -90,6 +121,7 @@ export function summarizeChart(chart) {
   }
 
   const outside = notes.filter((n) => n.x < 0 || n.x > 512 || n.y < 0 || n.y > 384).length;
+  const holds = notes.filter((n) => n.type === 'slider').map((n) => n.endTime - n.time);
   return {
     audioFilename: chart.audioFilename,
     title: chart.title,
@@ -103,6 +135,8 @@ export function summarizeChart(chart) {
     y: [Math.min(...ys), Math.max(...ys)],
     minGap,
     outside,
+    sliderMs: holds.length ? [Math.min(...holds), Math.max(...holds)] : null,
+    repeats: notes.filter((n) => n.slides > 1).length,
   };
 }
 

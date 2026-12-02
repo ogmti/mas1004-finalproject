@@ -47,6 +47,7 @@ def parse_osu(text):
 
     values = {}  # "섹션.키" -> 값
     notes = []
+    timing = []  # {"time", "beatLength"}
     section = ""
     saw_hit_objects = False
 
@@ -71,8 +72,23 @@ def parse_osu(text):
                 raise ChartError(f"{line_no}번째 줄: 노트 시각이 숫자가 아닙니다.")
             if not INTEGER.fullmatch(kind):
                 raise ChartError(f"{line_no}번째 줄: 노트 종류가 정수가 아닙니다.")
-            notes.append({"time": num(time), "x": num(x), "y": num(y),
-                          "type": note_type(int(kind), line_no), "line": line_no})
+            note = {"time": num(time), "x": num(x), "y": num(y),
+                    "type": note_type(int(kind), line_no), "line": line_no}
+            if note["type"] == "slider":
+                if len(parts) < 8:
+                    raise ChartError(f"{line_no}번째 줄: 슬라이더 줄의 칸 수가 모자랍니다.")
+                if not INTEGER.fullmatch(parts[6]) or int(parts[6]) < 1:
+                    raise ChartError(f"{line_no}번째 줄: 슬라이더 반복 횟수가 1 이상의 정수가 아닙니다.")
+                if not NUMBER.fullmatch(parts[7]) or float(parts[7]) <= 0:
+                    raise ChartError(f"{line_no}번째 줄: 슬라이더 길이가 양수가 아닙니다.")
+                note["slides"] = int(parts[6])
+                note["length"] = num(parts[7])
+            notes.append(note)
+        elif section == "TimingPoints":
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) < 2 or not NUMBER.fullmatch(parts[0]) or not NUMBER.fullmatch(parts[1]):
+                raise ChartError(f"{line_no}번째 줄: 타이밍 포인트가 숫자가 아닙니다.")
+            timing.append({"time": num(parts[0]), "beatLength": num(parts[1])})
         elif section in ("General", "Metadata", "Difficulty"):
             colon = line.find(":")
             if colon > 0:
@@ -99,6 +115,28 @@ def parse_osu(text):
         raise ChartError("[HitObjects]에 노트가 하나도 없습니다.")
 
     notes.sort(key=lambda n: (n["time"], n["line"]))
+
+    # 슬라이더가 끝나는 시각 = 길이 / (SliderMultiplier * 100 * 속도 배율) * 한 박 * 반복 횟수
+    sliders = [n for n in notes if n["type"] == "slider"]
+    if sliders:
+        mult_text = values.get("Difficulty.SliderMultiplier", "1.4")
+        if not NUMBER.fullmatch(mult_text) or float(mult_text) <= 0:
+            raise ChartError(f"SliderMultiplier가 양수가 아닙니다({mult_text}).")
+        beats = [t for t in timing if t["beatLength"] > 0]
+        if not beats:
+            raise ChartError("[TimingPoints]에 박자가 없어 슬라이더 길이를 알 수 없습니다.")
+        for n in sliders:
+            # 노트 시각 이전의 마지막 박자. 없으면 첫 박자. 음수 beatLength는 속도 배율(-100/값).
+            beat_length, speed = beats[0]["beatLength"], 1
+            for t in timing:
+                if t["time"] > n["time"]:
+                    break
+                if t["beatLength"] > 0:
+                    beat_length, speed = t["beatLength"], 1
+                else:
+                    speed = min(10, max(0.1, -100 / t["beatLength"]))
+            n["endTime"] = n["time"] + (n["length"] / (float(mult_text) * 100 * speed)) * beat_length * n["slides"]
+
     return {
         "audioFilename": audio,
         "title": values.get("Metadata.Title", ""),
@@ -123,6 +161,7 @@ def summarize(chart):
             min_gap = {"ms": gap, "at": a["time"]}
 
     outside = sum(1 for n in notes if n["x"] < 0 or n["x"] > 512 or n["y"] < 0 or n["y"] > 384)
+    holds = [n["endTime"] - n["time"] for n in notes if n["type"] == "slider"]
     return {
         "audioFilename": chart["audioFilename"],
         "title": chart["title"],
@@ -136,6 +175,8 @@ def summarize(chart):
         "y": [min(ys), max(ys)],
         "minGap": min_gap,
         "outside": outside,
+        "sliderMs": [min(holds), max(holds)] if holds else None,
+        "repeats": sum(1 for n in notes if n.get("slides", 1) > 1),
     }
 
 
@@ -200,6 +241,8 @@ def main(argv):
     else:
         g = s["minGap"]
         print(f"가장 짧은 간격  {g['ms']} ms ({g['at']} ms 노트 다음)")
+    if s["sliderMs"]:
+        print(f"슬라이더 길이  {s['sliderMs'][0]:.0f} ~ {s['sliderMs'][1]:.0f} ms  (되돌아오는 것 {s['repeats']}개)")
     if s["outside"]:
         print(f"주의: 영역 밖 노트 {s['outside']}개")
     return 0 if lines == s["count"] else 1
