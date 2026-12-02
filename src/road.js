@@ -18,19 +18,22 @@ export const ROWS = {
   bird: { name: '전선 위의 새', depth: WIRE.depth, rank: 0, ring: 0.6, share: 0.1 },
   wire: { name: '전선', depth: WIRE.depth, rank: 0, ring: 0.55, hold: true },
   wireLow: { name: '전선', family: 'wire', depth: WIRE.low.depth, rank: 0.5, ring: 0.55, hold: true },
-  bale: { name: '건초더미', depth: 25, height: 0.7, spacing: 10, rank: 1, ring: 1.0 },
-  tree: { name: '가로수', depth: 17, height: 2.9, spacing: 8, rank: 2, ring: 1.0 },
-  post: { name: '반사봉', depth: 12.4, height: 0.4, spacing: 5, rank: 3, ring: 0.5 },
+  bale: { name: '건초더미', depth: 25, height: 0.7, spacing: 10.5, rank: 1, ring: 1.0 },
+  tree: { name: '가로수', depth: 17, height: 2.9, spacing: 7, rank: 2, ring: 1.0 },
+  post: { name: '반사봉', depth: 12.4, height: 0.4, spacing: 7, rank: 3, ring: 0.5 },
   rail: { name: '가드레일', depth: RAIL.depth, height: RAIL.height, rank: 3, ring: 0.55, hold: true },
-  dash: { name: '차선 점선', depth: ROAD.lines[1], height: 0.01, spacing: 4, rank: 4, ring: 0.6 },
-  stud: { name: '도로 표지병', depth: ROAD.lines[0], height: 0.03, spacing: 2.5, rank: 5, ring: 0.42 },
+  dash: { name: '차선 점선', depth: ROAD.lines[1], height: 0.01, spacing: 3.5, rank: 4, ring: 0.6 },
+  stud: { name: '도로 표지병', depth: ROAD.lines[0], height: 0.03, spacing: 1.75, rank: 5, ring: 0.42 },
 };
 export const RANKS = 6; // 채보 y(0~384)를 rank 0~RANKS로 옮긴다. 맨 아래(창 바로 앞 도로의 표지병)는 다른 줄보다 1.5배 몫을 받는다.
 export const SHARE = 0.35; // 한 종류가 전체 노트에서 차지할 수 있는 몫(새는 따로)
 export const RUN = 3; // 같은 종류가 이어질 수 있는 수
 
-export const HIT = { left: 0.45, right: 0.8 }; // 판정 순간의 화면 가로 위치
-export const MIN_VISIBLE = 1.25; // 판정 전에 보이는 시간(초). 모자라면 판정 위치를 오른쪽으로 옮긴다.
-// 끄는 점이 빛나는 구간을 따라 움직이는 빠르기(차 속도의 배수). 1이면 점이 화면에서 멈춰 있고,
-// 1보다 클수록 왼쪽으로 빨라진다. 2는 너무 빠르다는 플레이 의견으로 1.4로 낮췄다(화면 속도 40%, 개선 목록 22번).
-export const HOLD_SPEED = 1.4;
+// 판정선: 모든 노트는 화면 가로 위치 LINE(0~1)의 세로선을 지나는 순간에 친다(개선 목록 24번, 4-2단계).
+export const LINE = 0.58;
+// 줄의 간격(spacing)은 차가 반 박 동안 가는 거리(BEAT_STEP)의 배수다. 줄마다 자리를 조금 밀어 두면
+// 반 박의 몇 번째마다 그 줄의 물체 하나가 정확히 판정선을 지난다(줄마다 다른 박에 지나도록 RESIDUE로 어긋나게 둔다).
+// 지금 곡은 120 BPM이라 반 박 0.25초 × 차 속도 7 = 1.75m. 빠르기가 다른 곡은 6단계에서 차 속도를 곡에 맞춘다.
+export const BEAT_STEP = 1.75;
+export const RESIDUE = { stud: 0, dash: 0, post: 2, tree: 0, bale: 2 }; // 몇 번째 반 박에 판정선을 지나는지(간격/1.75로 나눈 나머지). 채보의 누르는 노트는 거의 정박(짝수 반 박)이라 짝수로 둔다.
+// 끄는 노트의 점은 판정선 위에 멈춰 있고, 빛나는 전선·가드레일 구간이 그 밑을 지나간다(점의 빠르기 = 차 속도).

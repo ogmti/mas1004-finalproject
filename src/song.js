@@ -25,8 +25,8 @@ export async function loadSong(url) {
     get startAt() { return startAt; },
     get latency() { return latency; },
 
-    // lead초 뒤에 곡이 시작된다. 그동안 시각은 음수다.
-    async play(lead) {
+    // lead초 뒤에 곡이 시작된다. 그동안 시각은 음수다. offset: 곡의 이 초부터 튼다(개발용).
+    async play(lead, offset = 0) {
       if (state !== 'idle') return;
       state = 'starting';
       try {
@@ -43,9 +43,9 @@ export async function loadSong(url) {
         state = 'idle';
         song.onEnd?.();
       };
-      startAt = ctx.currentTime + lead;
-      shown = -lead - latency;
-      source.start(startAt);
+      startAt = ctx.currentTime + lead - offset;
+      shown = offset - lead - latency;
+      source.start(startAt + offset, offset);
       state = 'playing';
     },
 

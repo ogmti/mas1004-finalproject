@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { DRIVE, HIT, HOLD_SPEED, MIN_VISIBLE, RAIL, RANKS, ROWS, RUN, SHARE, WIRE, wireHeight } from './road.js';
+import { BEAT_STEP, DRIVE, LINE, RAIL, RANKS, RESIDUE, ROWS, RUN, SHARE, WIRE, wireHeight } from './road.js';
 import { rowObject } from './scenery.js';
 // 노트는 길가에 규칙적으로 늘어선 풍경(road.js의 ROWS) 중 하나가 빛나는 것이다.
 // 풍경과 같은 속도로 흐르므로 물체 x(now) = 판정 x + 속도 * (now - 노트 시각).
-// 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 그 위를 움직이는 점을 꾹 누른 채 따라 끈다.
+// 모든 노트는 판정선(화면 가로 LINE의 세로선)을 지나는 순간이 판정 시각이다(4-2단계).
+// 간격이 일정한 줄은 반 박마다 물체가 판정선을 지나도록 줄 전체를 조금 밀어 둔다(onShift → scenery).
+// 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 판정선 위에 멈춘 점 밑으로 지나간다. 끝날 때까지 누르고 있으면 된다.
 export const APPROACH = 1000; // 판정 이만큼 전부터 고리가 줄어든다(ms)
 export const GOOD = 100; // 좋음 구간: 판정 시각 ± 이만큼(ms). 이때만 "지금" 모양이 된다(4단계 판정과 같다).
 const BURST = 320; // 맞혔을 때 고리가 퍼지며 사라지는 시간(ms)
@@ -15,6 +17,7 @@ const HOLDS = ['wire', 'wireLow', 'rail'];
 const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 것(위 전선과 아래 전선)
 const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
 const WIRES = { wire: WIRE.top, wireLow: WIRE.low.top, bird: WIRE.top };
+const SNAP = 30; // 노트 시각이 반 박 격자에서 이만큼(ms) 안이면 줄의 물체에 놓을 수 있다
 
 const materials = new Map();
 function mat(color) {
@@ -85,8 +88,14 @@ function outlined(kind) {
 }
 
 // scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
-export function createNotes(chart, scene, camera, ringCanvas) {
+// onShift(shift): 줄마다 밀어야 할 거리(m). scenery.setRowShift에 넘긴다.
+export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) {
   const playable = chart.notes.filter((n) => n.type !== 'spinner');
+  // 반 박 격자: 첫 노트에 걸린 박자의 시작 시각과 반 박 길이. 차가 반 박에 BEAT_STEP만큼 가야 쓸 수 있다.
+  const firstTime = Math.min(...playable.map((n) => n.time));
+  const beat = (chart.beats ?? []).filter((b) => b.time <= firstTime).at(-1) ?? chart.beats?.[0];
+  const half = beat ? beat.beatLength / 2 : null;
+  const grid = half && Math.abs((DRIVE * half) / 1000 - BEAT_STEP) < 1e-6 ? { t0: beat.time, half } : null;
   const overlay = new THREE.Scene();
   overlay.add(new THREE.HemisphereLight(0xfff0dc, 0xa08060, 1.8));
   const sun = new THREE.DirectionalLight(0xffe0b0, 1.6);
@@ -133,6 +142,14 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     return inside;
   }
 
+  // 판정 시각 t(ms)에 ring 중심이 판정선 위에 오는 ξ. 전선은 처짐 때문에 높이가 x에 따라 달라 몇 번 맞춰 본다.
+  function lineXi(kind, t) {
+    const row = ROWS[kind];
+    let xi = rowInfo[kind].line - dist(t);
+    if (kind in WIRES) for (let k = 0; k < 4; k++) xi = solveX(heightAt(kind, xi), row.depth, LINE) - dist(t);
+    return xi;
+  }
+
   // 노트 좌표 ξ(곡의 0초에 있던 x)에서의 높이
   function heightAt(kind, xi) {
     if (kind in WIRES) {
@@ -153,20 +170,37 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       const p = project(x, y, -row.depth);
       if (visible(p.x, p.y)) { enter = x; break; }
     }
-    return { y, from, to, enter, left: Math.max(solveX(y, row.depth, HIT.left), enter + DRIVE * MIN_VISIBLE), right: solveX(y, row.depth, HIT.right) };
+    return { y, from, to, enter, line: solveX(kind in WIRES ? y : row.height, row.depth, LINE) };
   }
 
-  // 끄는 점의 ξ. 시작점에서 왼쪽(차가 가는 쪽)으로 한 방향으로만 움직인다.
-  // 채보의 반복 슬라이더도 되돌아오지 않고, 전체 시간 동안 구간을 한 번 지나간다(사용자 결정, 개선 목록 20번).
+  // 끄는 점의 ξ. 점은 판정선 위에 멈춰 있고 빛나는 구간이 그 밑을 지나간다(점의 빠르기 = 차 속도).
+  // 반복 슬라이더도 되돌아오지 않는다(개선 목록 20번).
   function beadXi(p, now) {
-    const { L, d } = p.hold;
-    const f = Math.min(Math.max(now - p.time, 0), d) / d;
-    return p.xi - f * L;
+    const t = Math.min(Math.max(now, p.time), p.time + p.hold.d);
+    return Math.min(Math.max(lineXi(p.kind, t), p.xi - p.hold.L), p.xi);
+  }
+
+  // 간격이 일정한 줄을 판정선에 맞춰 미는 거리. 줄 kind는 RESIDUE번째 반 박마다 물체 하나가 판정선을 지난다.
+  function shifts() {
+    if (!grid) return {};
+    const out = {};
+    for (const [kind, r] of Object.entries(RESIDUE)) {
+      const s = ROWS[kind].spacing;
+      out[kind] = ((((rowInfo[kind].line - dist(grid.t0) - r * BEAT_STEP - phase) % s) + s) % s);
+    }
+    return out;
+  }
+  // 노트 시각이 반 박 격자 위면 몇 번째 반 박인지(아니면 null)
+  function gridIndex(t) {
+    if (!grid) return null;
+    const n = Math.round((t - grid.t0) / grid.half);
+    return Math.abs(t - grid.t0 - n * grid.half) <= SNAP ? n : null;
   }
 
   // 노트마다 종류와 물체를 시간순으로 정한다. 같은 창 크기와 같은 phase에서는 늘 같은 결과가 나온다.
   function layout() {
     rowInfo = Object.fromEntries(Object.keys(ROWS).map((k) => [k, measureRow(k)]));
+    onShift?.(shifts());
     placed = [];
     const counts = Object.fromEntries(Object.keys(ROWS).map((k) => [family(k), 0]));
     const used = new Set();
@@ -208,27 +242,22 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       return s <= RAIL.length - 1.5 && s - L >= 0.5;
     };
 
-    // 이 종류에서 놓을 수 있는 자리를, 채보의 x에 가까운 것부터
-    function spots(kind, note, base, L) {
-      const row = ROWS[kind], info = rowInfo[kind];
-      const t = dist(note.time);
-      const want = THREE.MathUtils.clamp(solveX(info.y, row.depth, base), info.left, info.right);
-      const xs = [];
+    // 이 종류에서 판정 순간 판정선 위에 오는 자리(없으면 빈 목록). 간격이 일정한 줄은 그 반 박에 물체가 판정선을 지날 때만.
+    function spots(kind, note, L) {
+      const row = ROWS[kind];
+      const xi = lineXi(kind, note.time);
       if (row.spacing) {
-        const first = Math.ceil((info.left - t - phase) / row.spacing);
-        const last = Math.floor((info.right - t - phase) / row.spacing);
-        for (let k = first; k <= last; k++) xs.push({ xi: k * row.spacing + phase, key: `${kind}:${k}` });
-      } else {
-        for (let x = info.left; x <= info.right; x += 0.5) xs.push({ xi: x - t, key: null });
+        const n = gridIndex(note.time);
+        const m = Math.round(row.spacing / BEAT_STEP);
+        if (n === null || (((n - RESIDUE[kind]) % m) + m) % m !== 0) return [];
+        return [{ xi, key: `${kind}:${n}` }];
       }
-      return xs
-        .filter(({ xi }) => kind !== 'rail' || onRail(xi, L))
-        .sort((a, b) => Math.abs(a.xi + t - want) - Math.abs(b.xi + t - want));
+      if (kind === 'rail' && !onRail(xi, L)) return [];
+      return [{ xi, key: null }];
     }
 
     // relaxed: 종류 규칙(F)을 무시한다. crowded: 다른 노트와 겹쳐도 놓는다.
     function tryPlace(note, kinds, relaxed, crowded = false) {
-      const base = HIT.left + (HIT.right - HIT.left) * THREE.MathUtils.clamp(note.x / 512, 0, 1);
       const rank = (THREE.MathUtils.clamp(note.y, 0, 384) / 384) * RANKS;
       const recent = placed.slice(-RUN).map((p) => family(p.kind));
       const order = kinds
@@ -238,13 +267,13 @@ export function createNotes(chart, scene, camera, ringCanvas) {
         let hold = null;
         if (note.type === 'slider') {
           const d = note.endTime - note.time, d1 = d / note.slides;
-          hold = { d, d1, slides: note.slides, L: HOLD_SPEED * dist(d1) };
+          hold = { d, d1, slides: note.slides, L: dist(d) };
         }
-        for (const { xi, key } of spots(kind, note, base, hold?.L ?? 0)) {
+        for (const { xi, key } of spots(kind, note, hold?.L ?? 0)) {
           if (key && used.has(key)) continue;
           const p = { kind, xi, time: note.time, hold, hitX: xi + dist(note.time), relaxed, tight: crowded };
           if (!seen(p) || (!crowded && clash(p))) continue;
-          p.goal = pointAt(kind, xi, note.time).x / viewW;
+          p.goal = LINE;
           if (key) used.add(key);
           return p;
         }
@@ -256,14 +285,13 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       const kinds = note.type === 'slider' ? HOLDS : TAPS;
       let p = tryPlace(note, kinds, false) ?? tryPlace(note, kinds, true) ?? tryPlace(note, kinds, true, true);
       if (!p) {
-        // 놓을 곳이 없으면 겹치더라도 길가 반사봉에 둔다(개수를 출력해 알린다).
-        const kind = kinds === HOLDS ? 'wire' : 'post';
-        const info = rowInfo[kind];
-        const xi = info.right - dist(note.time);
-        p = { kind, xi, time: note.time, hitX: info.right, goal: HIT.right, tight: true, hold: null };
+        // 놓을 곳이 없으면 겹치더라도 전선(끌기) 또는 전선 위의 새에 둔다.
+        const kind = kinds === HOLDS ? 'wire' : 'bird';
+        const xi = lineXi(kind, note.time);
+        p = { kind, xi, time: note.time, hitX: xi + dist(note.time), goal: LINE, tight: true, hold: null };
         if (note.type === 'slider') {
           const d = note.endTime - note.time;
-          p.hold = { d, d1: d / note.slides, slides: note.slides, L: HOLD_SPEED * dist(d / note.slides) };
+          p.hold = { d, d1: d / note.slides, slides: note.slides, L: dist(d) };
         }
       }
       counts[family(p.kind)]++;
@@ -453,6 +481,8 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     get live() { return live; },
     get placed() { return placed; },
     get rowInfo() { return rowInfo; },
+    get grid() { return grid; },
+    lineXi,
     get liveCount() { return live.size; },
     endOf,
     // 판정 결과를 화면에 반영한다(judge.js).

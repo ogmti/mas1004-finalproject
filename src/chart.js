@@ -102,7 +102,11 @@ export function parseOsu(text) {
     audioFilename,
     title: values['Metadata.Title'] ?? '',
     version: values['Metadata.Version'] ?? '',
+    tags: values['Metadata.Tags'] ?? '',
     approachRate,
+    // 첫 박자 길이(ms). 시작 카운트다운에 쓴다. 박자가 없으면 null.
+    beatLength: timing.find((t) => t.beatLength > 0)?.beatLength ?? null,
+    beats: timing.filter((t) => t.beatLength > 0), // 박자가 바뀌는 곳(시각, 한 박 ms). 판정선 격자에 쓴다.
     notes,
   };
 }

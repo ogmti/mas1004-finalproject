@@ -1,14 +1,14 @@
-// 클릭(또는 Z, X 키)을 노트의 판정으로 바꾼다. 시각은 모두 곡의 시각(ms)이다.
-// 누르기: 누른 순간 고리 안에 있는, 아직 판정하지 않은 가장 이른 노트 하나만 처리한다.
-// 끄는 노트: 시작 고리를 누른 뒤, 누른 채로 움직이는 점의 고리 안에 있던 시간의 비율로 판정한다.
-import { APPROACH, GOOD } from './notes.js';
+// 클릭(화면 아무 데나), Z·X 키, 터치를 노트의 판정으로 바꾼다. 시각은 모두 곡의 시각(ms)이다.
+// 모든 노트는 판정선을 지나는 순간에 치므로 어디를 눌렀는지는 보지 않는다(4-2단계).
+// 누르기: 판정 구간 안의, 아직 판정하지 않은 가장 이른 노트 하나만 처리한다.
+// 끄는 노트: 시작할 때 누른 뒤, 끝날 때까지 누르고 있던 시간의 비율로 판정한다.
+import { GOOD } from './notes.js';
 
 export const WINDOW = { good: GOOD, ok: 160 }; // 판정 시각 ± ms
-export const REACH = 1.2; // 누를 때 고리 반지름의 몇 배까지 인정하는지
-export const FOLLOW = 1.5; // 끌 때 점의 고리 반지름의 몇 배까지 따라간 것으로 보는지
-export const RATIO = { good: 0.8, ok: 0.5 }; // 끄는 노트: 따라간 시간의 비율
+export const EARLY = 450; // 다음 노트가 이만큼(ms) 안에 있는데 너무 일찍 누르면 "일러요"
+export const RATIO = { good: 0.8, ok: 0.5 }; // 끄는 노트: 누르고 있던 시간의 비율
 
-// notes: notes.js, on: { result(i, result, t), stray(x, y, t) }
+// notes: notes.js, on: { result(i, result, t), early(i, t), stray(x, y, t) }
 export function createJudge(notes, on) {
   let status = []; // 노트 번호 → 'pending' | 'holding' | 'done'
   let results = []; // 노트 번호 → 'good' | 'ok' | 'miss'
@@ -34,11 +34,6 @@ export function createJudge(notes, on) {
     on.result?.(i, result, t);
   }
 
-  function inside(i, t, x, y, scale) {
-    const c = notes.ringAt(i, t);
-    return Math.hypot(x - c.x, y - c.y) <= c.r * scale;
-  }
-
   // 끄는 노트가 끝나거나 손을 떼면 따라간 비율로 판정한다.
   function settle(i, t) {
     const p = notes.placed[i];
@@ -47,13 +42,13 @@ export function createJudge(notes, on) {
     finish(i, ratio >= RATIO.good ? 'good' : ratio >= RATIO.ok ? 'ok' : 'miss', t);
   }
 
-  // 시각 t까지 따라간 시간을 더한다. 누르고 있고 커서가 점의 고리 안이면 따라간 것이다.
+  // 시각 t까지 누르고 있던 시간을 더한다.
   function track(t) {
     for (const [i, h] of holds) {
       const p = notes.placed[i];
       const end = notes.endOf(p);
       const to = Math.min(t, end);
-      const following = down.size > 0 && inside(i, to, pointer.x, pointer.y, FOLLOW);
+      const following = down.size > 0;
       if (to > h.last && h.wasFollowing) h.followed += to - Math.max(h.last, p.time);
       h.last = Math.max(h.last, to);
       h.wasFollowing = following;
@@ -78,24 +73,25 @@ export function createJudge(notes, on) {
       pointer.y = y;
     },
 
-    // 누름. 처리한 노트 번호를 돌려준다(없으면 -1).
-    press(source, t, x = pointer.x, y = pointer.y) {
+    // 누름. x, y는 클릭·터치한 자리(키보드는 없음, 손자국에만 쓴다). 처리한 노트 번호를 돌려준다(없으면 -1).
+    press(source, t, x, y) {
       track(t);
-      pointer.x = x;
-      pointer.y = y;
+      if (x !== undefined) {
+        pointer.x = x;
+        pointer.y = y;
+      }
       down.add(source);
       let found = -1;
-      let onRing = false;
+      let soon = -1; // 곧 칠 노트(너무 일찍 누른 것)
       for (let i = first; i < status.length; i++) {
         const p = notes.placed[i];
-        if (p.time - t > 2000) break;
+        if (p.time - t > EARLY) break;
         if (status[i] !== 'pending') continue;
-        if (!inside(i, t, x, y, REACH)) continue;
-        if (p.time - t <= APPROACH) onRing = true; // 고리가 보이는 노트를 누른 것은 손자국으로 치지 않는다.
         if (Math.abs(t - p.time) <= WINDOW.ok) { found = i; break; }
+        if (soon < 0 && p.time > t) soon = i;
       }
-      // 고리가 보이는 노트를 너무 일찍 눌렀다: 판정하지 않고 "일러요"만 알린다.
-      if (found < 0 && onRing) on.early?.(x, y, t);
+      // 다음 노트를 너무 일찍 눌렀다: 판정하지 않고 "일러요"만 알린다.
+      if (found < 0 && soon >= 0) on.early?.(soon, t);
       if (found >= 0) {
         const p = notes.placed[found];
         if (p.hold) {
@@ -105,7 +101,7 @@ export function createJudge(notes, on) {
         } else {
           finish(found, Math.abs(t - p.time) <= WINDOW.good ? 'good' : 'ok', t);
         }
-      } else if (!onRing && notes.visible(x, y)) {
+      } else if (soon < 0 && x !== undefined && notes.visible(x, y)) {
         // 아무 노트도 없는 창문을 누르면 손자국이 남는다.
         on.stray?.(x, y, t);
       }

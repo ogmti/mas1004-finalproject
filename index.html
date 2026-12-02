@@ -6,7 +6,9 @@
 <title>The Long Way Home</title>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #3a2d28; }
+  /* 휴대폰: 손가락으로 끌어도 화면이 스크롤되거나 확대되지 않게 한다(끄는 노트가 끊기지 않게). */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #3a2d28;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #sky { position: fixed; inset: 0;
     background: linear-gradient(#7fa3b5 0%, #c9c3b0 24%, #f3cfa0 42%, #f2b583 54%, #f2b583 100%); }
   canvas, #car { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -32,6 +34,20 @@
   #start:hover:enabled { background: #ffd98a; }
   #start:disabled { opacity: 0.7; cursor: default; }
   #message { margin: 0; padding: 4px 12px; color: #fbe9cb; background: #4a3a32cc; border-radius: 8px; font-size: 15px; }
+  /* 출발할 때의 곡 정보(창 왼쪽 위)와 첫 노트 앞의 카운트다운 */
+  #card { position: fixed; left: 7vw; top: 9vh; padding: 10px 16px 12px; font-family: system-ui, sans-serif;
+    color: #fbe9cb; background: #4a3a32b3; border-radius: 12px; pointer-events: none; }
+  #card b { display: block; font-size: 20px; margin-bottom: 4px; }
+  #card span { display: block; font-size: 14px; line-height: 1.5; opacity: 0.9; }
+  #count { position: fixed; left: 0; right: 0; top: 20vh; margin: 0; text-align: center; pointer-events: none;
+    font: 800 120px system-ui, sans-serif; color: #fbe9cb; -webkit-text-stroke: 3px #4a3a32; paint-order: stroke fill; text-shadow: 0 3px 14px #4a3a32aa; }
+  #card[hidden], #count[hidden] { display: none; }
+  /* 판정선: 창 유리에 비친 희미한 세로 빛줄기. 차에 붙어 있어 움직이지 않는다(위치는 main.js가 road.js의 LINE으로 정함). */
+  #line { position: fixed; top: 0; bottom: 0; width: 28px; transform: translateX(-50%); pointer-events: none; opacity: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 250, 235, 0.09) 35%, rgba(255, 250, 235, 0.09) 65%, transparent); }
+  #line::after { content: ''; position: absolute; left: 50%; top: 3%; bottom: 6%; width: 2px; transform: translateX(-50%);
+    background: linear-gradient(transparent, rgba(255, 250, 235, 0.9) 15%, rgba(255, 250, 235, 0.9) 85%, transparent);
+    box-shadow: 0 0 8px rgba(255, 240, 210, 0.6); }
   #debug { position: fixed; top: 8px; right: 8px; margin: 0; padding: 6px 10px; font: 12px ui-monospace, monospace;
     color: #fff; background: #000a; pointer-events: none; }
 </style>
@@ -40,9 +56,12 @@
 <body>
 <div id="sky"></div>
 <canvas id="view"></canvas>
+<div id="line"></div>
 <canvas id="prints"></canvas>
 <canvas id="rings"></canvas>
 <svg id="car" aria-hidden="true"></svg>
+<div id="card" hidden><b></b><span></span><span></span></div>
+<p id="count" hidden></p>
 <div id="nag" hidden><span class="who">운전석</span><p></p></div>
 <div id="menu">
   <p id="result" hidden></p>

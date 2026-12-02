@@ -39,16 +39,19 @@ export function createFeedback({ canvas, bubble, ctx }) {
   let streak = 0, singles = 0, lastSaid = -Infinity, lastLine = -1, sayUntil = -Infinity;
   const spoken = []; // 개발용: 말한 시각과 대사
 
+  function speak(line, t, life = SAY_LIFE) {
+    lastSaid = t;
+    sayUntil = t + life;
+    text.textContent = line;
+    bubble.hidden = false;
+    bubble.classList.remove('out');
+    spoken.push({ t, line });
+  }
   function say(t) {
     let k = Math.floor(Math.random() * LINES.length);
     if (k === lastLine) k = (k + 1) % LINES.length;
     lastLine = k;
-    lastSaid = t;
-    sayUntil = t + SAY_LIFE;
-    text.textContent = LINES[k];
-    bubble.hidden = false;
-    bubble.classList.remove('out');
-    spoken.push({ t, line: LINES[k] });
+    speak(LINES[k], t);
   }
 
   // 작고 부드러운 소리. 좋음은 조금 높다.
@@ -89,6 +92,7 @@ export function createFeedback({ canvas, bubble, ctx }) {
     spoken,
     get prints() { return prints; },
     get labels() { return labels; },
+    speak, // 정해진 대사(도착 대사, journey.js)
     // 판정 글자를 (x, y) 위에 띄운다. kind: good, ok, miss, early
     label(kind, x, y, t) {
       labels = labels.filter((l) => Math.hypot(l.x - x, l.y - y) > 70); // 가까운 이전 글자는 지워 겹치지 않게

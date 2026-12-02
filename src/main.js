@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { createScenery, LOOK_AHEAD, MAX_ASPECT } from './scenery.js';
-import { DRIVE } from './road.js';
+import { DRIVE, LINE } from './road.js';
 import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createJudge } from './judge.js';
 import { closingLine, createFeedback } from './feedback.js';
+import { createJourney, parseSource } from './journey.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -21,6 +22,11 @@ const info = document.getElementById('debug');
 const prints = document.getElementById('prints');
 const nag = document.getElementById('nag');
 const resultBox = document.getElementById('result');
+const elements = {
+  sky: document.getElementById('sky'), car, card: document.getElementById('card'), count: document.getElementById('count'),
+  line: document.getElementById('line'),
+};
+elements.line.style.left = `${LINE * 100}%`; // 판정선(창에 비친 세로선)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.autoClear = false;
@@ -37,6 +43,10 @@ let song = null;
 let notes = null;
 let judge = null;
 let feedback = null;
+let journey = null;
+let coasting = false; // 음악이 끝났지만 차가 아직 멈추는 중이거나 도착 대사를 하는 중
+let parked = false; // 집 앞에 멈춰 있다(다시 출발할 때까지 풍경이 움직이지 않는다)
+let skip = 0; // 개발용: 곡을 이 초부터 시작한다(longWay.skip = 125)
 let worst = 0; // 개발용: 판정 시각의 중심 차이 최댓값(px)
 
 function resize() {
@@ -80,13 +90,16 @@ async function go() {
       if (need <= lead) break;
       lead = need;
     }
-    await song.play(lead);
+    parked = false;
+    journey.reset();
+    await song.play(lead, skip);
     songTime = song.time();
     // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
     notes.setPhase(DRIVE * (time - songTime));
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
     judge.reset();
     feedback.reset();
+    journey.start(songTime, time);
     resultBox.hidden = true;
   } else if (song.state === 'paused') {
     await song.resume();
@@ -124,16 +137,21 @@ addEventListener('pointermove', (e) => {
   if (playing()) judge.move(e.clientX, e.clientY, eventTime(e));
   else judge?.move(e.clientX, e.clientY);
 });
+// 손가락마다 따로 센다(두 손가락으로 동시에 두 노트를 칠 수 있다).
+const finger = (e) => `pointer:${e.pointerId}`;
 addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !playing()) return;
-  judge.press('mouse', eventTime(e), e.clientX, e.clientY);
+  judge.press(finger(e), eventTime(e), e.clientX, e.clientY);
 });
-addEventListener('pointerup', (e) => {
-  if (e.button !== 0 || !judge) return;
+function lift(e) {
+  if (!judge) return;
   // 멈춘 동안 뗀 것은 판정하지 않고 누름만 푼다.
-  if (playing()) judge.release('mouse', eventTime(e));
-  else judge.drop('mouse');
-});
+  if (playing()) judge.release(finger(e), eventTime(e));
+  else judge.drop(finger(e));
+}
+addEventListener('pointerup', (e) => { if (e.button === 0) lift(e); });
+// 휴대폰에서 브라우저가 터치를 가져가면 손을 뗀 것으로 본다.
+addEventListener('pointercancel', lift);
 addEventListener('keydown', (e) => {
   if (!KEYS.includes(e.code) || e.repeat || !playing()) return;
   judge.press(e.code, eventTime(e));
@@ -149,21 +167,29 @@ let songTime = 0;
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const state = song?.state ?? 'idle';
-  if (state === 'playing') {
-    // 달리는 동안은 풍경도 음악의 시각으로 움직인다.
-    const t = song.time();
-    time += Math.max(0, t - songTime);
+  // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
+  const step = Math.min(Math.max(now - last, 0), 100) / 1000;
+  if (state === 'playing' || coasting) {
+    // 달리는 동안은 풍경도 음악의 시각으로 움직인다. 마지막 판정 뒤에는 속도를 줄여 멈춘다(달린 거리).
+    // 음악이 먼저 끝나도 차가 멈추고 도착 대사를 마칠 때까지 같은 빠르기로 시계를 이어 간다.
+    const t = state === 'playing' ? song.time() : songTime + step;
+    time += Math.max(0, journey.dist(t) - journey.dist(songTime));
     songTime = t;
-  } else if (state !== 'paused') {
-    // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
-    time += Math.min(Math.max(now - last, 0), 100) / 1000;
+  } else if (state !== 'paused' && !parked) {
+    time += step;
   }
   last = now;
   scenery.update(time);
   if (state === 'playing') judge.update(songTime * 1000);
-  if (state === 'playing' || state === 'paused') {
+  if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
+    journey.update(songTime, goodRun);
     feedback.draw(songTime * 1000);
+  }
+  if (coasting && songTime >= journey.doneAt) {
+    coasting = false;
+    parked = true;
+    showResult();
   }
   renderer.clear();
   renderer.render(scene, camera);
@@ -187,15 +213,38 @@ if (debug) {
     get notes() { return notes; },
     get judge() { return judge; },
     get feedback() { return feedback; },
+    get journey() { return journey; },
     get songTime() { return songTime; },
+    get time() { return time; },
+    get skip() { return skip; },
+    set skip(s) { skip = s; },
+    // 곡 진행률 p(0~1)의 하늘과 빛으로 바꾼다(멈춰 있을 때 화면을 찍어 보는 용도).
+    daylight: (p) => journey.force(p),
   };
+}
+
+// 놓친 노트가 25% 이하이면 도착할 때 대사를 하나 더 한다(결정 O).
+function goodRun() {
+  const c = judge.counts();
+  return c.total ? c.miss / c.total <= 0.25 : true;
+}
+
+function showResult() {
+  const c = judge.counts();
+  feedback.reset();
+  feedback.draw(0);
+  journey.hide();
+  resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
+  resultBox.style.whiteSpace = 'pre-line';
+  resultBox.hidden = false;
+  showMenu('다시 출발하기', '도착했어요');
 }
 
 async function load() {
   const chart = await loadChart(CHART_URL);
   const folder = CHART_URL.slice(0, CHART_URL.lastIndexOf('/') + 1);
   const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename));
-  notes = createNotes(chart, scene, camera, rings);
+  notes = createNotes(chart, scene, camera, rings, { onShift: (shift) => scenery.setRowShift(shift) });
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
   feedback = createFeedback({ canvas: prints, bubble: nag, ctx: song.ctx });
@@ -207,22 +256,23 @@ async function load() {
       // 위쪽 공간이 모자라면(전선 노트) 고리 아래에 띄운다.
       feedback.label(result, c.x, c.y - c.r - 10 < 40 ? c.y + c.r + 30 : c.y - c.r - 10, t);
     },
-    early: (x, y, t) => feedback.label('early', x, y - 24, t),
+    early: (i, t) => {
+      const c = notes.ringAt(i, t);
+      feedback.label('early', c.x, c.y - c.r - 10 < 40 ? c.y + c.r + 30 : c.y - c.r - 10, t);
+    },
     stray: (x, y, t) => feedback.stray(x, y, t),
   });
+  const sourceRes = await fetch(folder + 'source.txt').catch(() => null);
+  const source = parseSource(sourceRes?.ok ? await sourceRes.text() : '');
+  journey = createJourney({ scenery, song, notes, chart, source, feedback, elements });
+  // 음악이 끝나면 판정을 마무리하고, 차가 멈추고 도착 대사를 마치면(루프에서) 결과를 보여 준다.
   song.onEnd = () => {
     judge.end(songTime * 1000);
-    const c = judge.counts();
     notes.clear();
-    feedback.reset();
-    feedback.draw(0);
-    resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
-    resultBox.style.whiteSpace = 'pre-line';
-    resultBox.hidden = false;
-    showMenu('다시 출발하기', '도착했어요');
+    coasting = true;
   };
   resize();
   button.disabled = false;
-  showMenu('출발하기', '고리가 꽉 찰 때 클릭(또는 Z, X 키) · 스페이스 키로 잠시 멈춤');
+  showMenu('출발하기', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤');
 }
 load().catch(fail);
