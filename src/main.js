@@ -5,6 +5,8 @@ import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
+import { createJudge } from './judge.js';
+import { closingLine, createFeedback } from './feedback.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -16,6 +18,9 @@ const menu = document.getElementById('menu');
 const button = document.getElementById('start');
 const message = document.getElementById('message');
 const info = document.getElementById('debug');
+const prints = document.getElementById('prints');
+const nag = document.getElementById('nag');
+const resultBox = document.getElementById('result');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.autoClear = false;
@@ -30,6 +35,8 @@ const scenery = createScenery(scene);
 
 let song = null;
 let notes = null;
+let judge = null;
+let feedback = null;
 let worst = 0; // 개발용: 판정 시각의 중심 차이 최댓값(px)
 
 function resize() {
@@ -41,6 +48,7 @@ function resize() {
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tan));
   camera.updateProjectionMatrix();
   const { outline } = drawCar(car, w, h, camera);
+  feedback?.resize(w, h, renderer.getPixelRatio());
   if (notes) {
     notes.resize(outline, w, h, renderer.getPixelRatio());
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
@@ -77,6 +85,9 @@ async function go() {
     // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
     notes.setPhase(DRIVE * (time - songTime));
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
+    judge.reset();
+    feedback.reset();
+    resultBox.hidden = true;
   } else if (song.state === 'paused') {
     await song.resume();
   } else {
@@ -105,6 +116,34 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause();
 });
 
+// 클릭과 Z, X 키. 누른 순간의 곡 시각으로 판정한다(이벤트가 일어난 시각만큼 되돌린다).
+const playing = () => song?.state === 'playing' && menu.hidden && judge;
+const eventTime = (e) => song.time() * 1000 - Math.max(0, performance.now() - e.timeStamp);
+const KEYS = ['KeyZ', 'KeyX'];
+addEventListener('pointermove', (e) => {
+  if (playing()) judge.move(e.clientX, e.clientY, eventTime(e));
+  else judge?.move(e.clientX, e.clientY);
+});
+addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !playing()) return;
+  judge.press('mouse', eventTime(e), e.clientX, e.clientY);
+});
+addEventListener('pointerup', (e) => {
+  if (e.button !== 0 || !judge) return;
+  // 멈춘 동안 뗀 것은 판정하지 않고 누름만 푼다.
+  if (playing()) judge.release('mouse', eventTime(e));
+  else judge.drop('mouse');
+});
+addEventListener('keydown', (e) => {
+  if (!KEYS.includes(e.code) || e.repeat || !playing()) return;
+  judge.press(e.code, eventTime(e));
+});
+addEventListener('keyup', (e) => {
+  if (!KEYS.includes(e.code) || !judge) return;
+  if (playing()) judge.release(e.code, eventTime(e));
+  else judge.drop(e.code);
+});
+
 let time = 0; // 풍경의 시각(초)
 let songTime = 0;
 let last = performance.now();
@@ -121,7 +160,11 @@ renderer.setAnimationLoop((now) => {
   }
   last = now;
   scenery.update(time);
-  if (state === 'playing' || state === 'paused') notes.update(songTime * 1000);
+  if (state === 'playing') judge.update(songTime * 1000);
+  if (state === 'playing' || state === 'paused') {
+    notes.update(songTime * 1000);
+    feedback.draw(songTime * 1000);
+  }
   renderer.clear();
   renderer.render(scene, camera);
   if (notes) {
@@ -142,6 +185,8 @@ if (debug) {
     THREE, scene, camera, renderer, scenery, drawCar, loadChart, summarizeChart,
     get song() { return song; },
     get notes() { return notes; },
+    get judge() { return judge; },
+    get feedback() { return feedback; },
     get songTime() { return songTime; },
   };
 }
@@ -153,12 +198,31 @@ async function load() {
   notes = createNotes(chart, scene, camera, rings);
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
+  feedback = createFeedback({ canvas: prints, bubble: nag, ctx: song.ctx });
+  judge = createJudge(notes, {
+    // 판정 글자는 그 순간 노트(끄는 노트는 점)의 고리 바로 위에 뜬다.
+    result: (i, result, t) => {
+      feedback.result(result, t);
+      const c = notes.ringAt(i, t);
+      // 위쪽 공간이 모자라면(전선 노트) 고리 아래에 띄운다.
+      feedback.label(result, c.x, c.y - c.r - 10 < 40 ? c.y + c.r + 30 : c.y - c.r - 10, t);
+    },
+    early: (x, y, t) => feedback.label('early', x, y - 24, t),
+    stray: (x, y, t) => feedback.stray(x, y, t),
+  });
   song.onEnd = () => {
+    judge.end(songTime * 1000);
+    const c = judge.counts();
     notes.clear();
+    feedback.reset();
+    feedback.draw(0);
+    resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
+    resultBox.style.whiteSpace = 'pre-line';
+    resultBox.hidden = false;
     showMenu('다시 출발하기', '도착했어요');
   };
   resize();
   button.disabled = false;
-  showMenu('출발하기', '스페이스 키로 잠시 멈출 수 있어요');
+  showMenu('출발하기', '고리가 꽉 찰 때 클릭(또는 Z, X 키) · 스페이스 키로 잠시 멈춤');
 }
 load().catch(fail);

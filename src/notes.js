@@ -4,8 +4,10 @@ import { rowObject } from './scenery.js';
 // 노트는 길가에 규칙적으로 늘어선 풍경(road.js의 ROWS) 중 하나가 빛나는 것이다.
 // 풍경과 같은 속도로 흐르므로 물체 x(now) = 판정 x + 속도 * (now - 노트 시각).
 // 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 그 위를 움직이는 점을 꾹 누른 채 따라 끈다.
-const APPROACH = 1000; // 판정 이만큼 전부터 고리가 줄어든다(ms)
-const GOOD = 60; // 좋음 구간: 판정 시각 ± 이만큼(ms). 이때만 "지금" 모양이 된다.
+export const APPROACH = 1000; // 판정 이만큼 전부터 고리가 줄어든다(ms)
+export const GOOD = 100; // 좋음 구간: 판정 시각 ± 이만큼(ms). 이때만 "지금" 모양이 된다(4단계 판정과 같다).
+const BURST = 320; // 맞혔을 때 고리가 퍼지며 사라지는 시간(ms)
+const HOLD_FADE = 500; // 끄는 노트가 끝난 뒤 빛나는 선과 점이 서서히 사라지는 시간(ms)
 const RING_IN = 200, RING_OUT = 150; // 고리가 나타나고 사라지는 시간(ms)
 const NOT_NEXT = 0.45; // 다음에 칠 노트가 아닌 고리의 진하기
 const TAPS = ['bird', 'bale', 'tree', 'post', 'dash', 'stud'];
@@ -283,25 +285,34 @@ export function createNotes(chart, scene, camera, ringCanvas) {
         points.push(new THREE.Vector3(xi, heightAt(p.kind, xi), -row.depth));
       }
       const curve = new THREE.CatmullRomCurve3(points);
-      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.05, 6), mat(LIGHT)));
-      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.16, 8), GLOW_MAT));
+      // 끝날 때 서서히 사라지도록 노트마다 재질을 따로 둔다.
+      const own = (m) => { const c = m.clone(); c.transparent = true; fades.push({ m: c, base: m.opacity }); return c; };
+      const fades = [];
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.05, 6), own(mat(LIGHT))));
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(curve, n * 2, 0.16, 8), own(GLOW_MAT)));
       bead = new THREE.Group();
-      const ball = new THREE.Mesh(BALL, mat(0xfff4dc));
+      const ball = new THREE.Mesh(BALL, own(mat(0xfff4dc)));
       ball.scale.setScalar(0.2);
       bead.add(ball);
-      const light = new THREE.Sprite(glow);
+      const light = new THREE.Sprite(own(glow));
       light.scale.setScalar(1.1);
       bead.add(light);
       overlay.add(bead);
-    } else {
-      head.add(outlined(p.kind));
+      overlay.add(head);
+      live.set(i, { head, bead, fades });
+      return;
     }
+    head.add(outlined(p.kind));
     overlay.add(head);
     live.set(i, { head, bead });
   }
 
   function remove(i) {
     const n = live.get(i);
+    if (n.fades) {
+      n.fades.forEach(({ m }) => m.dispose());
+      n.head.children.forEach((c) => c.geometry.dispose());
+    }
     overlay.remove(n.head);
     if (n.bead) overlay.remove(n.bead);
     live.delete(i);
@@ -320,11 +331,15 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     if (now <= endOf(p) + GOOD) return 'now';
     return 'past';
   }
+  // 판정 결과(judge.js가 알려 준다). 노트 번호 → { done, result, at } 또는 { holding, following }
+  const marks = new Map();
+
   // 아직 끝나지 않은 노트 중 가장 먼저 칠 것의 시각(같은 시각의 노트는 함께 진하다)
   function nextTime(now) {
     let best = Infinity;
     for (const i of live.keys()) {
       const p = placed[i];
+      if (marks.get(i)?.done) continue;
       if (now <= endOf(p) + GOOD && p.time < best) best = p.time;
     }
     return best;
@@ -340,11 +355,18 @@ export function createNotes(chart, scene, camera, ringCanvas) {
         return;
       }
       if (!live.has(i)) spawn(i);
-      const { head, bead } = live.get(i);
-      // 판정 구간이 지나면 바로 불이 꺼진다. 풍경의 물체는 그대로 지나간다.
-      const lit = stateAt(p, now) !== 'past';
-      head.visible = lit;
-      if (bead) bead.visible = lit;
+      const { head, bead, fades } = live.get(i);
+      // 판정 구간이 지나거나 판정이 끝나면 불이 꺼진다(맞히면 고리가 퍼지는 동안만 남는다).
+      // 끄는 노트의 빛나는 선과 점은 HOLD_FADE 동안 서서히 사라진다. 풍경의 물체는 그대로 지나간다.
+      const m = marks.get(i);
+      if (p.hold) {
+        const off = m?.done ? m.at : stateAt(p, now) === 'past' ? endOf(p) + GOOD : Infinity;
+        const a = 1 - Math.max(0, now - off) / HOLD_FADE;
+        for (const f of fades) f.m.opacity = f.base * Math.max(a, 0);
+        head.visible = bead.visible = a > 0;
+      } else {
+        head.visible = m?.done ? m.result !== 'miss' && now <= m.at + BURST : stateAt(p, now) !== 'past';
+      }
       if (p.hold) {
         head.position.x = dist(now);
         const xi = beadXi(p, now);
@@ -365,9 +387,12 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     // 먼저 칠 노트가 위에 오도록 늦은 것부터 그린다.
     for (const i of [...live.keys()].sort((a, b) => b - a)) {
       const p = placed[i];
+      const m = marks.get(i);
       const state = stateAt(p, now);
       const end = endOf(p);
-      if (state === 'far' || now > end + GOOD + RING_OUT) continue;
+      if (state === 'far' || (!m && now > end + GOOD + RING_OUT)) continue;
+      // 판정 시각보다 앞의 시점을 그릴 때(개발용 측정 등)는 퍼지는 고리를 그리지 않는다.
+      if (m?.done && (m.result === 'miss' || now > m.at + BURST || now < m.at)) continue;
       const dt = now - p.time;
       const { x, y, unit } = pointAt(p.kind, p.hold ? beadXi(p, now) : p.xi, now);
       const r = unit * ROWS[p.kind].ring;
@@ -383,7 +408,18 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       };
       // 다음에 칠 노트만 진하게
       const weight = state === 'now' || p.time === next ? 1 : NOT_NEXT;
-      if (state === 'approach') {
+      if (m?.done) {
+        // 맞힘: 고리가 한 번 퍼지며 사라진다. 좋음은 따뜻한 금색, 괜찮음은 옅은 크림색.
+        const k = (now - m.at) / BURST;
+        g2.globalAlpha = 1 - k;
+        ring(r * (1 + 0.9 * k), 'rgba(90, 52, 36, 0.35)', 6);
+        ring(r * (1 + 0.9 * k), m.result === 'good' ? 'rgba(255, 205, 110, 1)' : 'rgba(240, 232, 215, 1)', 3.5);
+      } else if (m?.holding && !m.following) {
+        // 끄는 중에 점에서 벗어나면 고리가 옅어진다.
+        g2.globalAlpha = 0.35;
+        ring(r, 'rgba(90, 52, 36, 0.35)', 4);
+        ring(r, 'rgba(255, 244, 220, 0.85)', 1.5);
+      } else if (state === 'approach') {
         g2.globalAlpha = weight * Math.min(1, (dt + APPROACH) / RING_IN);
         ring(r, 'rgba(90, 52, 36, 0.35)', 4);
         ring(r, 'rgba(255, 244, 220, 0.85)', 1.5);
@@ -418,6 +454,16 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     get placed() { return placed; },
     get rowInfo() { return rowInfo; },
     get liveCount() { return live.size; },
+    endOf,
+    // 판정 결과를 화면에 반영한다(judge.js).
+    mark(i, info) { marks.set(i, info); },
+    clearMarks() { marks.clear(); },
+    // 노트 i의 지금 고리: 화면 위치와 반지름(px). 끄는 노트는 움직이는 점의 고리.
+    ringAt(i, now) {
+      const p = placed[i];
+      const q = pointAt(p.kind, p.hold ? beadXi(p, now) : p.xi, now);
+      return { x: q.x, y: q.y, r: q.unit * ROWS[p.kind].ring };
+    },
 
     // 지금 배치에서, 모든 물체가 창밖에서 들어오려면 곡보다 몇 초 먼저 달려야 하는지
     leadTime() {

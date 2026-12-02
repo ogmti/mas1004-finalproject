@@ -10,7 +10,20 @@
   #sky { position: fixed; inset: 0;
     background: linear-gradient(#7fa3b5 0%, #c9c3b0 24%, #f3cfa0 42%, #f2b583 54%, #f2b583 100%); }
   canvas, #car { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #car, #rings { pointer-events: none; }
+  #car, #rings, #prints { pointer-events: none; }
+  /* 운전석(화면 밖 왼쪽)의 부모님이 하는 말. 왼쪽 아래 차 안쪽에 나오고 클릭을 막지 않는다. */
+  #nag { position: fixed; left: 2.5vw; bottom: 7vh; max-width: min(300px, 34vw); padding: 10px 16px 12px;
+    font-family: system-ui, sans-serif; color: #4a3a32; background: #fbe9cb; border: 3px solid #4a3a32;
+    border-radius: 16px; pointer-events: none; transition: opacity 0.35s; }
+  #nag::before { content: ''; position: absolute; left: -14px; top: 18px; border: 8px solid transparent;
+    border-right: 10px solid #4a3a32; border-left: 0; }
+  #nag[hidden] { display: none; }
+  #nag.out { opacity: 0; }
+  #nag .who { display: block; font-size: 12px; opacity: 0.7; margin-bottom: 2px; }
+  #nag p { margin: 0; font-size: 17px; line-height: 1.35; }
+  #result { margin: 0; padding: 8px 16px; color: #4a3a32; background: #fbe9cbee; border-radius: 10px;
+    font-size: 16px; text-align: center; line-height: 1.5; }
+  #result[hidden] { display: none; }
   #menu { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
     align-items: center; justify-content: center; font-family: system-ui, sans-serif; }
   #menu[hidden] { display: none; }
@@ -27,9 +40,12 @@
 <body>
 <div id="sky"></div>
 <canvas id="view"></canvas>
+<canvas id="prints"></canvas>
 <canvas id="rings"></canvas>
 <svg id="car" aria-hidden="true"></svg>
+<div id="nag" hidden><span class="who">운전석</span><p></p></div>
 <div id="menu">
+  <p id="result" hidden></p>
   <button id="start" type="button" disabled>불러오는 중…</button>
   <p id="message">잠시만 기다려 주세요</p>
 </div>
