@@ -6,7 +6,7 @@ import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 
-const CHART_URL = 'songs/small-towns/chart.osu';
+const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
 
 const canvas = document.getElementById('view');

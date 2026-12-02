@@ -4,19 +4,15 @@ import { rowObject } from './scenery.js';
 // 노트는 길가에 규칙적으로 늘어선 풍경(road.js의 ROWS) 중 하나가 빛나는 것이다.
 // 풍경과 같은 속도로 흐르므로 물체 x(now) = 판정 x + 속도 * (now - 노트 시각).
 // 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 그 위를 움직이는 점을 꾹 누른 채 따라 끈다.
-const MIN_PREEMPT = 900; // ms
-const RING_IN = 250, RING_OUT = 180; // 고리가 나타나고 사라지는 시간(ms)
-const LIGHT_OFF = 400; // 끝나고 이만큼 뒤에 불이 꺼진다(ms)
+const APPROACH = 1000; // 판정 이만큼 전부터 고리가 줄어든다(ms)
+const GOOD = 60; // 좋음 구간: 판정 시각 ± 이만큼(ms). 이때만 "지금" 모양이 된다.
+const RING_IN = 200, RING_OUT = 150; // 고리가 나타나고 사라지는 시간(ms)
+const NOT_NEXT = 0.45; // 다음에 칠 노트가 아닌 고리의 진하기
 const TAPS = ['bird', 'bale', 'tree', 'post', 'dash', 'stud'];
 const HOLDS = ['wire', 'wireLow', 'rail'];
 const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 것(위 전선과 아래 전선)
 const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
 const WIRES = { wire: WIRE.top, wireLow: WIRE.low.top, bird: WIRE.top };
-
-export function approachTime(ar) {
-  const ms = ar < 5 ? 1200 + 120 * (5 - ar) : 1200 - 150 * (ar - 5);
-  return Math.max(MIN_PREEMPT, ms);
-}
 
 const materials = new Map();
 function mat(color) {
@@ -89,7 +85,6 @@ function outlined(kind) {
 // scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
 export function createNotes(chart, scene, camera, ringCanvas) {
   const playable = chart.notes.filter((n) => n.type !== 'spinner');
-  const preempt = approachTime(chart.approachRate);
   const overlay = new THREE.Scene();
   overlay.add(new THREE.HemisphereLight(0xfff0dc, 0xa08060, 1.8));
   const sun = new THREE.DirectionalLight(0xffe0b0, 1.6);
@@ -159,13 +154,12 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     return { y, from, to, enter, left: Math.max(solveX(y, row.depth, HIT.left), enter + DRIVE * MIN_VISIBLE), right: solveX(y, row.depth, HIT.right) };
   }
 
-  // 끄는 점의 ξ. 시작점에서 왼쪽(차가 가는 쪽)으로 움직이고, 반복이면 되돌아온다.
+  // 끄는 점의 ξ. 시작점에서 왼쪽(차가 가는 쪽)으로 한 방향으로만 움직인다.
+  // 채보의 반복 슬라이더도 되돌아오지 않고, 전체 시간 동안 구간을 한 번 지나간다(사용자 결정, 개선 목록 20번).
   function beadXi(p, now) {
-    const { L, d1, d } = p.hold;
-    const s = Math.min(Math.max(now - p.time, 0), d) / d1;
-    const k = Math.min(Math.floor(s), p.hold.slides - 1);
-    const f = s - k;
-    return p.xi - (k % 2 === 0 ? f : 1 - f) * L;
+    const { L, d } = p.hold;
+    const f = Math.min(Math.max(now - p.time, 0), d) / d;
+    return p.xi - f * L;
   }
 
   // 노트마다 종류와 물체를 시간순으로 정한다. 같은 창 크기와 같은 phase에서는 늘 같은 결과가 나온다.
@@ -318,6 +312,24 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     g2.clearRect(0, 0, ringCanvas.width, ringCanvas.height);
   }
 
+  const endOf = (p) => (p.hold ? p.time + p.hold.d : p.time);
+  function stateAt(p, now) {
+    const dt = now - p.time;
+    if (dt < -APPROACH) return 'far';
+    if (dt < -GOOD) return 'approach';
+    if (now <= endOf(p) + GOOD) return 'now';
+    return 'past';
+  }
+  // 아직 끝나지 않은 노트 중 가장 먼저 칠 것의 시각(같은 시각의 노트는 함께 진하다)
+  function nextTime(now) {
+    let best = Infinity;
+    for (const i of live.keys()) {
+      const p = placed[i];
+      if (now <= endOf(p) + GOOD && p.time < best) best = p.time;
+    }
+    return best;
+  }
+
   // now: 곡의 시각(ms)
   function update(now) {
     placed.forEach((p, i) => {
@@ -329,8 +341,8 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       }
       if (!live.has(i)) spawn(i);
       const { head, bead } = live.get(i);
-      // 끝난 노트는 불이 꺼진다. 풍경의 물체는 그대로 지나간다.
-      const lit = now <= (p.hold ? p.time + p.hold.d : p.time) + LIGHT_OFF;
+      // 판정 구간이 지나면 바로 불이 꺼진다. 풍경의 물체는 그대로 지나간다.
+      const lit = stateAt(p, now) !== 'past';
       head.visible = lit;
       if (bead) bead.visible = lit;
       if (p.hold) {
@@ -345,35 +357,56 @@ export function createNotes(chart, scene, camera, ringCanvas) {
   }
 
   // 고리는 물체(끌기는 움직이는 점)에 붙어 함께 움직인다.
+  // far: 물체만 / approach: 얇은 고리와 줄어드는 고리 / now: 좋음 구간, 꽉 찬 고리 / past: 바로 어두워짐
   function drawRings(now) {
     g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     g2.clearRect(0, 0, viewW, viewH);
+    const next = nextTime(now);
     // 먼저 칠 노트가 위에 오도록 늦은 것부터 그린다.
     for (const i of [...live.keys()].sort((a, b) => b - a)) {
       const p = placed[i];
-      const end = p.hold ? p.time + p.hold.d : p.time;
+      const state = stateAt(p, now);
+      const end = endOf(p);
+      if (state === 'far' || now > end + GOOD + RING_OUT) continue;
       const dt = now - p.time;
-      if (dt < -preempt || now > end + RING_OUT) continue;
       const { x, y, unit } = pointAt(p.kind, p.hold ? beadXi(p, now) : p.xi, now);
       const r = unit * ROWS[p.kind].ring;
-      const ring = (radius, color, width) => {
+      const circle = (radius) => {
         g2.beginPath();
         g2.arc(x, y, radius, 0, Math.PI * 2);
+      };
+      const ring = (radius, color, width) => {
+        circle(radius);
         g2.strokeStyle = color;
         g2.lineWidth = width;
         g2.stroke();
       };
-      g2.globalAlpha = dt < 0 ? Math.min(1, (dt + preempt) / RING_IN) : now <= end ? 1 : 1 - (now - end) / RING_OUT;
-      ring(r, 'rgba(90, 52, 36, 0.35)', 5);
-      ring(r, 'rgba(255, 244, 220, 0.9)', 2.5);
-      if (dt < 0) ring(r * (1 + 1.8 * (-dt / preempt)), 'rgba(255, 238, 205, 0.8)', 2);
+      // 다음에 칠 노트만 진하게
+      const weight = state === 'now' || p.time === next ? 1 : NOT_NEXT;
+      if (state === 'approach') {
+        g2.globalAlpha = weight * Math.min(1, (dt + APPROACH) / RING_IN);
+        ring(r, 'rgba(90, 52, 36, 0.35)', 4);
+        ring(r, 'rgba(255, 244, 220, 0.85)', 1.5);
+        // 좋음 구간이 시작될 때 물체의 고리와 딱 겹친다.
+        ring(r * (1 + 1.8 * ((-dt - GOOD) / (APPROACH - GOOD))), 'rgba(255, 238, 205, 0.8)', 2);
+      } else if (state === 'now') {
+        g2.globalAlpha = 1;
+        circle(r);
+        g2.fillStyle = 'rgba(255, 196, 110, 0.4)';
+        g2.fill();
+        ring(r, 'rgba(90, 52, 36, 0.45)', 8);
+        ring(r, 'rgba(255, 236, 190, 1)', 4.5);
+      } else {
+        g2.globalAlpha = weight * 0.5 * (1 - (now - end - GOOD) / RING_OUT);
+        ring(r, 'rgba(90, 52, 36, 0.35)', 3);
+      }
     }
     g2.globalAlpha = 1;
   }
 
   return {
     playable,
-    preempt,
+    stateAt,
     overlay,
     update,
     clear,

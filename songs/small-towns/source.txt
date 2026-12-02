@@ -4,4 +4,4 @@
 사용 조건: CC0 1.0 Universal (곡 페이지에서 확인한 날짜: 2026-12-01)
 채보: Mapperatorinator V32로 생성 (AI 생성)
 모델 주소: https://github.com/OliBomby/Mapperatorinator
-설정: difficulty 2, year 2023, HP 3, CS 3, OD 4, AR 4, seed 1004, start_time 0, end_time -1
+설정: difficulty 1.4, year 2023, HP 3, CS 3, OD 4, AR 4, seed 1004, start_time 0, end_time -1
