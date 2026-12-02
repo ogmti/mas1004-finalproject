@@ -1,9 +1,9 @@
 import * as THREE from 'three';
+import { DRIVE, ROAD } from './road.js';
 
 // 창밖은 -z, 차의 앞쪽은 -x이므로 풍경은 +x로 움직인다. 카메라는 앞쪽으로 LOOK_AHEAD만큼 돌아 있다.
 // 땅 위의 것은 같은 속도로 움직이고 원근 때문에 가까울수록 화면에서 빨라진다.
 // 아주 먼 산과 구름만 더 느린 속도를 준다.
-export const DRIVE = 11;
 export const LOOK_AHEAD = THREE.MathUtils.degToRad(42);
 export const MAX_ASPECT = 2; // 이 비율까지 풍경이 끊기지 않게 넓이를 잡는다.
 
@@ -136,7 +136,9 @@ export function createScenery(scene) {
     scene.add(mesh);
   };
   plane(0x9c9a52, 5, 900, -0.15);
-  plane(0x75695f, -5, 6, -0.05);
+  plane(0x75695f, ROAD.near, ROAD.far, -0.05);
+  // 도로 양쪽의 이어진 흰 선
+  for (const z of [ROAD.lines[0], ROAD.lines[2]]) plane(0xd9cbb4, z - 0.08, z + 0.08, 0);
 
   const layers = {};
   // right: 물체가 이 x를 지나면 왼쪽 먼 곳으로 돌아간다(화면 오른쪽 밖).
@@ -186,23 +188,23 @@ export function createScenery(scene) {
   row(near, 13, 234, (x, w) => put(near, tree(), x + rand(-5, 5), 0, rand(-34, -21), w));
 
   const side = layer('roadside', DRIVE, 10);
-  // 도로의 흰 선
-  row(side, 5, 75, (x, w) => {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.2).rotateX(-Math.PI / 2), mat(0xf4e8d0));
-    put(side, dash, x, 0, -5.3, w);
+  // 도로의 차선
+  row(side, 5, 120, (x, w) => {
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.16).rotateX(-Math.PI / 2), mat(0xd9cbb4));
+    put(side, dash, x, 0, -ROAD.lines[1], w);
   });
-  row(side, 5, 75, (x, w) => {
+  row(side, 5, 120, (x, w) => {
     const g = new THREE.Group();
     add(g, BOX, 0xe9dcc6, [0, 0.35, 0], [0.12, 0.7, 0.12]);
     add(g, BOX, 0xd8803f, [0, 0.6, 0.07], [0.1, 0.12, 0.02]);
-    put(side, g, x, 0, -6.4, w);
+    put(side, g, x, 0, -ROAD.far - 0.4, w);
   });
-  row(side, 0.5, 75, (x, w) => {
+  row(side, 0.5, 120, (x, w) => {
     const g = new THREE.Group();
     const h = rand(0.2, 0.5);
     add(g, PINE, pick([0x7f8a44, 0x95924a, 0xa99a4e]), [0, h / 2, 0], [0.22, h, 0.22]);
     if (rand() < 0.3) add(g, LEAF, pick([0xf4d6c0, 0xe58f6b, 0xf2c65c]), [0, h, 0], [0.09, 0.09, 0.09]);
-    put(side, g, x + rand(-0.2, 0.2), 0, rand(-12.5, -6.9), w);
+    put(side, g, x + rand(-0.2, 0.2), 0, rand(-ROAD.far - 6.5, -ROAD.far - 0.9), w);
   });
 
   function update(time) {

@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { createScenery, LOOK_AHEAD, MAX_ASPECT } from './scenery.js';
 import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
-import { fitPlayfield } from './playfield.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 
@@ -42,7 +41,7 @@ function resize() {
   camera.updateProjectionMatrix();
   const { outline } = drawCar(car, w, h, camera);
   if (notes) {
-    notes.resize(fitPlayfield(outline, w, h), w, h, renderer.getPixelRatio());
+    notes.resize(outline, w, h, renderer.getPixelRatio());
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
   }
 }
@@ -64,8 +63,8 @@ function pause() {
 async function go() {
   if (!song || menu.hidden) return;
   if (song.state === 'idle') {
-    // 첫 노트가 나타날 시간은 남기고 시작한다.
-    await song.play(Math.max(100, notes.preempt - notes.playable[0].time) / 1000);
+    // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다.
+    await song.play(Math.max(0.1, notes.leadTime()));
     songTime = song.time();
   } else if (song.state === 'paused') {
     await song.resume();

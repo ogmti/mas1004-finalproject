@@ -1,20 +1,10 @@
 import * as THREE from 'three';
-import { DRIVE } from './scenery.js';
+import { DRIVE, HIT, LANES, MIN_VISIBLE } from './road.js';
 
-// 채보의 노트를 창밖 물체와 고리로 보여 준다. 판정 시각에 물체 중심이 목표 중심을 지난다.
+// 채보 전체를 길가에 미리 세워 두고 풍경과 같은 속도로 흘려보낸다.
+// 물체 x(now) = 판정 x + 속도 * (now - 노트 시각). 화면 안에서 생기거나 커지지 않는다.
 const MIN_PREEMPT = 900; // ms
-const GROW = 250, SHRINK = 450; // 나타날 때와 사라질 때(ms)
-const RING_FADE = 180;
-const HEAD = 0.62; // 물체 반지름 / 고리 반지름
-const ROAD_EDGE = 6.2; // 이보다 가까운 땅은 도로
-
-// 노트 높이에 따른 층. depth: 창에서 떨어진 거리, low: 물체 중심이 내려갈 수 있는 높이
-const LAYERS = [
-  { until: 110, depth: 110, low: 1, speed: 8, kinds: ['balloon', 'bird'] },
-  { until: 220, depth: 55, low: 1.2, speed: DRIVE, kinds: ['windmill', 'tree'] },
-  { until: 310, depth: 17, low: 1, speed: DRIVE, kinds: ['lamp', 'tree'] },
-  { until: Infinity, depth: 8.5, low: 0.4, speed: DRIVE, kinds: ['sign', 'flower'] },
-];
+const RING_IN = 250, RING_OUT = 180; // 고리가 나타나고 사라지는 시간(ms)
 
 export function approachTime(ar) {
   const ms = ar < 5 ? 1200 + 120 * (5 - ar) : 1200 - 150 * (ar - 5);
@@ -29,73 +19,32 @@ function mat(color) {
   return materials.get(color);
 }
 const BALL = new THREE.IcosahedronGeometry(1, 1);
-const ROUGH = new THREE.IcosahedronGeometry(1, 0);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const DIAMOND = new THREE.CircleGeometry(1, 4);
-const PETAL = new THREE.IcosahedronGeometry(0.42, 0);
 const STEM = new THREE.CylinderGeometry(1, 1, 1, 6).translate(0, -0.5, 0); // 위쪽 끝이 원점
 const STEM_MAT = new THREE.MeshLambertMaterial({ color: 0x6a5140, flatShading: true });
+const flat = (points) => new THREE.ShapeGeometry(new THREE.Shape(points.map((p) => new THREE.Vector2(...p)))).rotateX(-Math.PI / 2);
+const ARROW = flat([[-1, 0], [-0.1, -1], [-0.1, -0.4], [1, -0.4], [1, 0.4], [-0.1, 0.4], [-0.1, 1]]);
+const DIAMOND = flat([[-1, 0], [0, -1], [1, 0], [0, 1]]);
+const STRIPE = flat([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
+const PAINT = 0xffe0a0;
 
-// 중심이 원점이고 반지름이 1쯤인 물체
+// 중심이 원점이고 고리 반지름을 1로 본 물체. 도로 표식은 납작해 보이므로 앞뒤(z)로 늘인다.
 const heads = {
-  balloon(add) {
-    add(BALL, 0xe8735a, [0, 0.15, 0], [0.82, 0.85, 0.82]);
-    add(BALL, 0xffe0a0, [0, 0.15, 0], [0.85, 0.3, 0.85]);
-    add(BOX, 0x8a5a3c, [0, -0.85, 0], [0.3, 0.25, 0.3]);
-  },
-  bird(add) {
-    add(ROUGH, 0xfff0d4, [0, 0, 0], [0.5, 0.28, 0.3]);
-    for (const s of [-1, 1]) add(BOX, 0xf2c48a, [s * 0.55, 0.22, 0], [0.9, 0.12, 0.4]).rotation.z = s * 0.45;
-  },
-  windmill(add) {
-    const blades = new THREE.Group();
-    for (let i = 0; i < 4; i++) {
-      const blade = add(BOX, 0xfff0d4, [0, 0, 0], [0.24, 0.85, 0.08]);
-      blade.rotation.z = (i * Math.PI) / 2;
-      blade.position.set(-Math.sin(blade.rotation.z) * 0.55, Math.cos(blade.rotation.z) * 0.55, 0);
-      blades.add(blade);
-    }
-    add.group.add(blades);
-    add.group.userData.spin = blades;
-    add(BALL, 0xd8643f, [0, 0, 0.1], [0.24, 0.24, 0.24]);
-  },
-  tree(add) {
-    add(ROUGH, 0xffb24d, [0, 0, 0], [0.9, 0.9, 0.9]);
-    add(ROUGH, 0xf2903f, [0.4, -0.3, 0.2], [0.55, 0.5, 0.55]);
-  },
   lamp(add) {
-    add(BALL, 0xffe29a, [0, 0, 0], [0.6, 0.6, 0.6]);
-    add(BOX, 0x8a5a3c, [0, 0.6, 0], [0.9, 0.16, 0.9]);
+    add(BALL, 0xffe29a, [0, 0, 0], [0.5, 0.5, 0.5]);
+    add(BOX, 0x8a5a3c, [0, 0.5, 0], [0.8, 0.14, 0.8]);
   },
   sign(add) {
-    add(BOX, 0xffc04d, [0, 0, 0], [1.15, 1.15, 0.1]).rotation.z = Math.PI / 4;
-    add(BOX, 0xd8643f, [0, 0, 0.06], [0.7, 0.16, 0.06]);
+    add(BOX, 0xffc04d, [0, 0, 0], [0.95, 0.95, 0.1]).rotation.z = Math.PI / 4;
+    add(BOX, 0xd8643f, [0, 0, 0.06], [0.6, 0.14, 0.06]);
   },
-  flower(add) {
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + 0.3;
-      add(PETAL, 0xffb0a0, [Math.sin(a) * 0.55, Math.cos(a) * 0.55, 0], [1, 1, 0.6]);
-    }
-    add(BALL, 0xffd45c, [0, 0, 0.1], [0.36, 0.36, 0.3]);
+  arrow(add) { add(ARROW, PAINT, [0, 0, 0], [0.8, 1, 1.3]); },
+  diamond(add) { add(DIAMOND, PAINT, [0, 0, 0], [0.75, 1, 1.4]); },
+  crosswalk(add) {
+    for (const x of [-0.6, 0, 0.6]) add(STRIPE, PAINT, [x, 0, 0], [0.34, 1, 2.6]);
   },
-  // 도로 위에 그려진 마름모
-  road(add) {
-    const m = add(DIAMOND, 0xffe0a0, [0, 0, 0], [1, 1, 1]);
-    m.rotation.x = -Math.PI / 2;
-  },
+  bar(add) { add(STRIPE, PAINT, [0, 0, 0], [0.6, 1, 2.6]); },
 };
-
-function makeGlow() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,214,140,0.75)');
-  grad.addColorStop(1, 'rgba(255,190,110,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false });
-}
 
 // scene: 풍경. 줄기는 풍경에 넣어 나무 뒤로 가려지게 하고, 물체는 풍경 위에 따로 그려 늘 보이게 한다.
 export function createNotes(chart, scene, camera, ringCanvas) {
@@ -106,41 +55,108 @@ export function createNotes(chart, scene, camera, ringCanvas) {
   const sun = new THREE.DirectionalLight(0xffe0b0, 1.6);
   sun.position.set(2, 3, 4);
   overlay.add(sun);
-  const glow = makeGlow();
   const g2 = ringCanvas.getContext('2d');
 
-  let field = null, viewW = 1, viewH = 1, dpr = 1;
-  const live = new Map(); // 노트 번호 → { target, speed, head, stem }
+  let viewW = 1, viewH = 1, dpr = 1, outline = [];
+  let laneInfo = [];
+  let placed = []; // 노트 번호 → { lane, hitX, goal, moved, shifted, tight }
+  const live = new Map(); // 노트 번호 → { head, stem }
+  const v3 = new THREE.Vector3();
 
-  // 화면의 목표에서 나간 시선이 그 층의 깊이와 만나는 3D 점
-  function place(index) {
-    const note = playable[index];
-    const [sx, sy] = field.at(note.x, note.y);
-    const eye = camera.position;
-    const dir = new THREE.Vector3((sx / viewW) * 2 - 1, 1 - (sy / viewH) * 2, 0.5).unproject(camera).sub(eye);
-    dir.multiplyScalar(-1 / dir.z); // 깊이 1만큼 나아가는 벡터
-    const layer = LAYERS.find((l) => note.y < l.until);
-    const toHeight = (y) => (y - eye.y) / dir.y; // 시선이 높이 y에 닿는 깊이
-
-    let kind = layer.kinds[index % layer.kinds.length];
-    let depth = layer.depth;
-    if (dir.y < 0) {
-      if (layer === LAYERS[3] && toHeight(0.02) < ROAD_EDGE) {
-        kind = 'road';
-        depth = toHeight(0.02);
-      } else {
-        depth = Math.min(depth, toHeight(layer.low)); // 땅에 묻히지 않게
-      }
-    }
-    const target = dir.multiplyScalar(depth).add(eye);
-    // 목표 위에 있을 때의 크기가 고리에 맞게 한다.
-    const ahead = -target.clone().applyMatrix4(camera.matrixWorldInverse).z;
-    const size = (field.ring * HEAD * ahead * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / viewH;
-    return { target, kind, size, speed: layer.speed, floating: layer === LAYERS[0] || kind === 'road' };
+  // 3D 점의 화면 위치와, 거기서 길이 1의 픽셀 크기
+  function project(x, y, z) {
+    v3.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+    const ahead = -v3.z;
+    v3.applyMatrix4(camera.projectionMatrix);
+    const unit = viewH / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / ahead;
+    return { x: ((v3.x + 1) / 2) * viewW, y: ((1 - v3.y) / 2) * viewH, unit };
   }
 
-  function spawn(index) {
-    const p = place(index);
+  // 줄 위에서 화면 가로 위치가 frac(0~1)인 점의 x
+  function solveX(lane, frac) {
+    const c = frac * 2 - 1;
+    const k = c * camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const a = new THREE.Vector3(0, lane.height, -lane.depth).applyMatrix4(camera.matrixWorldInverse);
+    const d = new THREE.Vector3(1, 0, 0).transformDirection(camera.matrixWorldInverse);
+    return -(a.x + k * a.z) / (d.x + k * d.z);
+  }
+
+  // 창틀 안이고 화면 안인지
+  function visible(x, y) {
+    if (x < 0 || y < 0 || x > viewW || y > viewH) return false;
+    let inside = false;
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      const [xi, yi] = outline[i], [xj, yj] = outline[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function measureLane(lane) {
+    const from = solveX(lane, 0) - 2 * lane.ring - 2; // 왼쪽 화면 밖
+    const to = solveX(lane, 1) + 3 * lane.ring + 1; // 오른쪽 화면 밖
+    // 창에 처음 보이는 곳
+    let enter = from;
+    for (let x = from; x < to; x += 0.02) {
+      const p = project(x, lane.height, -lane.depth);
+      if (visible(p.x, p.y)) { enter = x; break; }
+    }
+    return { from, to, enter };
+  }
+
+  // 모든 노트의 줄과 위치를 시간순으로 정한다. 같은 창 크기에서는 늘 같은 결과가 나온다.
+  function layout() {
+    laneInfo = LANES.map(measureLane);
+    placed = [];
+    const at = (p, i, now) => {
+      const lane = LANES[p.lane];
+      return project(p.hitX + (DRIVE * (now - playable[i].time)) / 1000, lane.height, -lane.depth);
+    };
+    // 두 노트 중 하나의 판정 순간에 고리가 겹치는지
+    const clash = (p, i, q, j) => [playable[i].time, playable[j].time].some((t) => {
+      const a = at(p, i, t), b = at(q, j, t);
+      return Math.hypot(a.x - b.x, a.y - b.y) < (a.unit + b.unit) * LANES[p.lane].ring;
+    });
+    const free = (p, i) => {
+      const spot = at(p, i, playable[i].time);
+      if (!visible(spot.x, spot.y)) return false; // 판정 순간에 창틀에 가려지는 자리
+      for (let j = i - 1; j >= 0 && playable[i].time - playable[j].time < 4000; j--) {
+        if (placed[j].lane === p.lane && clash(p, i, placed[j], j)) return false;
+      }
+      return true;
+    };
+    playable.forEach((note, i) => {
+      const home = LANES.findIndex((l) => note.y < l.until);
+      const order = LANES.map((_, k) => k).sort((a, b) => Math.abs(a - home) - Math.abs(b - home) || b - a);
+      const base = HIT.left + (HIT.right - HIT.left) * THREE.MathUtils.clamp(note.x / 512, 0, 1);
+      const make = (lane, shift) => {
+        const { enter } = laneInfo[lane];
+        const frac = THREE.MathUtils.clamp(base + shift, HIT.left, HIT.right);
+        const want = solveX(LANES[lane], frac);
+        const right = solveX(LANES[lane], HIT.right);
+        const hitX = Math.min(right, Math.max(want, enter + DRIVE * MIN_VISIBLE));
+        // goal: 정한 화면 가로 위치. 보이는 시간 때문에 옮겼으면 옮긴 위치
+        const goal = hitX === want ? frac : project(hitX, LANES[lane].height, -LANES[lane].depth).x / viewW;
+        return { lane, hitX, goal, moved: lane !== home, shifted: shift !== 0, tight: false };
+      };
+      const steps = [0];
+      for (let s = 0.02; s <= HIT.right - HIT.left; s += 0.02) steps.push(s, -s);
+      for (const shift of steps) {
+        for (const lane of order) {
+          const p = make(lane, shift);
+          if (free(p, i)) { placed.push(p); return; }
+        }
+      }
+      placed.push({ ...make(home, 0), tight: true });
+    });
+  }
+
+  function positionX(i, now) {
+    return placed[i].hitX + (DRIVE * (now - playable[i].time)) / 1000;
+  }
+
+  function spawn(i) {
+    const lane = LANES[placed[i].lane];
     const head = new THREE.Group();
     const add = (geometry, color, pos, scale) => {
       const m = new THREE.Mesh(geometry, mat(color));
@@ -149,29 +165,24 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       head.add(m);
       return m;
     };
-    add.group = head;
-    heads[p.kind](add);
-    if (p.kind !== 'road') {
-      head.rotation.y = camera.rotation.y * 0.6;
-      const light = new THREE.Sprite(glow);
-      light.scale.setScalar(4);
-      light.renderOrder = -1;
-      head.add(light);
-    }
+    heads[lane.kinds[i % lane.kinds.length]](add);
+    head.scale.setScalar(lane.ring);
     overlay.add(head);
     let stem = null;
-    if (!p.floating) {
+    if (lane.height > 0.1) {
+      head.rotation.y = camera.rotation.y * 0.6;
       stem = new THREE.Mesh(STEM, STEM_MAT);
+      stem.scale.set(0.07, lane.height, 0.07);
       scene.add(stem);
     }
-    live.set(index, { ...p, head, stem });
+    live.set(i, { head, stem });
   }
 
-  function remove(index) {
-    const n = live.get(index);
+  function remove(i) {
+    const n = live.get(i);
     overlay.remove(n.head);
     if (n.stem) scene.remove(n.stem);
-    live.delete(index);
+    live.delete(i);
   }
 
   function clear() {
@@ -181,53 +192,44 @@ export function createNotes(chart, scene, camera, ringCanvas) {
 
   // now: 곡의 시각(ms)
   function update(now) {
-    for (const i of [...live.keys()]) {
-      const dt = now - playable[i].time;
-      if (dt < -preempt || dt > SHRINK) remove(i);
-    }
-    playable.forEach((note, i) => {
-      const dt = now - note.time;
-      if (dt < -preempt || dt > SHRINK) return;
-      if (!live.has(i)) spawn(i);
-      const n = live.get(i);
-      const s = Math.max(1e-4, dt < 0 ? Math.min(1, (dt + preempt) / GROW) : 1 - dt / SHRINK);
-      n.head.position.copy(n.target);
-      n.head.position.x += (n.speed * dt) / 1000;
-      n.head.scale.setScalar(n.size * s);
-      if (n.head.userData.spin) n.head.userData.spin.rotation.z = dt / 600;
-      if (n.stem) {
-        n.stem.position.copy(n.head.position);
-        n.stem.scale.set(n.size * 0.1 * s, Math.max(0.01, n.target.y), n.size * 0.1 * s);
+    playable.forEach((_, i) => {
+      const { from, to } = laneInfo[placed[i].lane];
+      const x = positionX(i, now);
+      if (x < from || x > to) {
+        if (live.has(i)) remove(i);
+        return;
       }
+      if (!live.has(i)) spawn(i);
+      const lane = LANES[placed[i].lane];
+      const { head, stem } = live.get(i);
+      head.position.set(x, lane.height, -lane.depth);
+      if (stem) stem.position.copy(head.position);
     });
     drawRings(now);
   }
 
+  // 고리는 물체에 붙어 함께 움직인다.
   function drawRings(now) {
     g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     g2.clearRect(0, 0, viewW, viewH);
     // 먼저 칠 노트가 위에 오도록 늦은 것부터 그린다.
-    for (let i = playable.length - 1; i >= 0; i--) {
-      const note = playable[i];
-      const dt = now - note.time;
-      if (dt < -preempt || dt > RING_FADE) continue;
-      const [x, y] = field.at(note.x, note.y);
-      const alpha = dt < 0 ? Math.min(1, (dt + preempt) / GROW) : 1 - dt / RING_FADE;
-      const ring = (r, color, width) => {
+    for (const i of [...live.keys()].sort((a, b) => b - a)) {
+      const dt = now - playable[i].time;
+      if (dt < -preempt || dt > RING_OUT) continue;
+      const lane = LANES[placed[i].lane];
+      const { x, y, unit } = project(positionX(i, now), lane.height, -lane.depth);
+      const r = unit * lane.ring;
+      const ring = (radius, color, width) => {
         g2.beginPath();
-        g2.arc(x, y, r, 0, Math.PI * 2);
+        g2.arc(x, y, radius, 0, Math.PI * 2);
         g2.strokeStyle = color;
         g2.lineWidth = width;
         g2.stroke();
       };
-      g2.globalAlpha = alpha;
-      g2.beginPath();
-      g2.arc(x, y, field.ring, 0, Math.PI * 2);
-      g2.fillStyle = 'rgba(255, 226, 170, 0.14)';
-      g2.fill();
-      ring(field.ring, 'rgba(90, 52, 36, 0.35)', 5);
-      ring(field.ring, 'rgba(255, 244, 220, 0.9)', 2.5);
-      if (dt < 0) ring(field.ring * (1 + 1.8 * (-dt / preempt)), 'rgba(255, 238, 205, 0.8)', 2);
+      g2.globalAlpha = dt < 0 ? Math.min(1, (dt + preempt) / RING_IN) : 1 - dt / RING_OUT;
+      ring(r, 'rgba(90, 52, 36, 0.35)', 5);
+      ring(r, 'rgba(255, 244, 220, 0.9)', 2.5);
+      if (dt < 0) ring(r * (1 + 1.8 * (-dt / preempt)), 'rgba(255, 238, 205, 0.8)', 2);
     }
     g2.globalAlpha = 1;
   }
@@ -238,26 +240,35 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     overlay,
     update,
     clear,
+    get live() { return live; },
+    get placed() { return placed; },
     get liveCount() { return live.size; },
-    get field() { return field; },
+    project,
+    visible,
 
-    resize(newField, w, h, ratio) {
-      field = newField;
+    // 첫 물체가 창밖에서 들어오려면 곡보다 몇 초 먼저 달려야 하는지
+    leadTime() {
+      return Math.max(0, ...playable.map((n, i) => (placed[i].hitX - laneInfo[placed[i].lane].from) / DRIVE - n.time / 1000));
+    },
+
+    resize(newOutline, w, h, ratio) {
+      outline = newOutline;
       viewW = w;
       viewH = h;
       dpr = ratio;
       ringCanvas.width = Math.round(w * ratio);
       ringCanvas.height = Math.round(h * ratio);
       clear(); // 다음 update에서 새 위치로 다시 만든다.
+      layout();
     },
 
-    // 개발용: 모든 노트를 판정 시각에 놓고 물체 중심과 목표 중심의 화면 거리(px)를 잰다.
+    // 개발용: 모든 노트를 판정 시각에 놓고, 정한 위치와 물체 중심의 화면 거리(px)와 보이는 시간을 잰다.
     measure() {
       const results = playable.map((note, i) => {
         update(note.time);
         const p = live.get(i).head.getWorldPosition(new THREE.Vector3()).project(camera);
-        const [x, y] = field.at(note.x, note.y);
-        return { i, time: note.time, kind: live.get(i).kind, px: Math.hypot(((p.x + 1) / 2) * viewW - x, ((1 - p.y) / 2) * viewH - y) };
+        const px = Math.abs((p.x + 1) / 2 - placed[i].goal) * viewW;
+        return { i, ...placed[i], px, frac: (p.x + 1) / 2, shown: (placed[i].hitX - laneInfo[placed[i].lane].enter) / DRIVE };
       });
       clear();
       return results;
