@@ -32,6 +32,7 @@ const CLOUD_MAT = new THREE.MeshBasicMaterial({ color: 0xfbe3c8, fog: false });
 const PINE = new THREE.ConeGeometry(1, 1, 6);
 const ROOF = new THREE.CylinderGeometry(0, 0.71, 1, 4).rotateY(Math.PI / 4);
 const BALE = new THREE.CylinderGeometry(1, 1, 1, 10);
+const DASH = new THREE.PlaneGeometry(2, 0.16).rotateX(-Math.PI / 2);
 // 도로에 그린 화살표. 차가 가는 방향(-x)을 가리키고, 실제처럼 가는 방향으로 길다.
 const ARROW = new THREE.ShapeGeometry(new THREE.Shape(
   [[-2.5, 0], [-1.4, -0.45], [-1.4, -0.16], [2.5, -0.16], [2.5, 0.16], [-1.4, 0.16], [-1.4, 0.45]].map((p) => new THREE.Vector2(...p)),
@@ -91,12 +92,36 @@ function pole(spacing) {
 }
 
 // 길가에 같은 종류로 심은 가로수
+// 노트가 될 수 있는 줄의 물체는 모두 같은 모양이다. 노트는 이 모양을 그대로 써서 윤곽선을 그린다.
 function roadTree() {
   const g = new THREE.Group();
   add(g, TRUNK, 0x6a4a35, [0, 1.2, 0], [0.22, 2.4, 0.22]);
-  add(g, LEAF, pick([0x8a8f45, 0x7f8a44, 0x95924a]), [0, 3.3, 0], [1.4, 1.3, 1.4]).rotation.y = rand(0, 6);
+  add(g, LEAF, 0x8a8f45, [0, 3.3, 0], [1.4, 1.3, 1.4]).rotation.y = 0.6;
   return g;
 }
+
+function delineator() {
+  const g = new THREE.Group();
+  add(g, BOX, 0xe9dcc6, [0, 0.35, 0], [0.12, 0.7, 0.12]);
+  add(g, BOX, 0xd8803f, [0, 0.6, 0.07], [0.1, 0.12, 0.02]);
+  return g;
+}
+
+function dashMark() {
+  const g = new THREE.Group();
+  add(g, DASH, 0xd9cbb4, [0, 0, 0], [1, 1, 1]);
+  return g;
+}
+
+// 도로 가장자리 선 위의 표지병
+function stud() {
+  const g = new THREE.Group();
+  add(g, BOX, 0xe9dcc6, [0, 0.03, 0], [0.32, 0.06, 0.18]);
+  add(g, BOX, 0xf2b04a, [0.165, 0.03, 0], [0.01, 0.04, 0.14]);
+  return g;
+}
+
+export const rowObject = { tree: roadTree, bale: () => bale(), post: delineator, dash: dashMark, stud };
 
 // 들판에 누워 있는 둥근 건초더미
 function bale() {
@@ -233,10 +258,8 @@ export function createScenery(scene) {
   const side = layer('roadside', DRIVE, 10);
   row(side, ROWS.tree.spacing, 120, (x, w) => put(side, roadTree(), x, 0, -ROWS.tree.depth, w));
   // 도로의 차선과, 가까운 차선에 드물게 그려진 화살표(모두 차가 가는 방향)
-  row(side, ROWS.dash.spacing, 120, (x, w) => {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(2, 0.16).rotateX(-Math.PI / 2), mat(0xd9cbb4));
-    put(side, dash, x, 0, -ROWS.dash.depth, w);
-  });
+  row(side, ROWS.dash.spacing, 120, (x, w) => put(side, dashMark(), x, 0, -ROWS.dash.depth, w));
+  row(side, ROWS.stud.spacing, 120, (x, w) => put(side, stud(), x, 0, -ROWS.stud.depth, w));
   row(side, 60, 120, (x, w) => {
     const arrow = new THREE.Mesh(ARROW, mat(0xd9cbb4));
     put(side, arrow, x + 30, 0, -(ROAD.lines[0] + ROAD.lines[1]) / 2, w);
@@ -246,12 +269,7 @@ export function createScenery(scene) {
     if (x >= RAIL.length) return;
     put(side, railPiece(), x, 0, -RAIL.depth, w);
   });
-  row(side, ROWS.post.spacing, 120, (x, w) => {
-    const g = new THREE.Group();
-    add(g, BOX, 0xe9dcc6, [0, 0.35, 0], [0.12, 0.7, 0.12]);
-    add(g, BOX, 0xd8803f, [0, 0.6, 0.07], [0.1, 0.12, 0.02]);
-    put(side, g, x, 0, -ROWS.post.depth, w);
-  });
+  row(side, ROWS.post.spacing, 120, (x, w) => put(side, delineator(), x, 0, -ROWS.post.depth, w));
   row(side, 0.5, 120, (x, w) => {
     const g = new THREE.Group();
     const h = rand(0.2, 0.5);

@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { DRIVE, HIT, HOLD_SPEED, MIN_VISIBLE, RAIL, ROWS, RUN, SHARE, WIRE, wireHeight } from './road.js';
+import { DRIVE, HIT, HOLD_SPEED, MIN_VISIBLE, RAIL, RANKS, ROWS, RUN, SHARE, WIRE, wireHeight } from './road.js';
+import { rowObject } from './scenery.js';
 // 노트는 길가에 규칙적으로 늘어선 풍경(road.js의 ROWS) 중 하나가 빛나는 것이다.
 // 풍경과 같은 속도로 흐르므로 물체 x(now) = 판정 x + 속도 * (now - 노트 시각).
 // 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 그 위를 움직이는 점을 꾹 누른 채 따라 끈다.
 const MIN_PREEMPT = 900; // ms
 const RING_IN = 250, RING_OUT = 180; // 고리가 나타나고 사라지는 시간(ms)
 const LIGHT_OFF = 400; // 끝나고 이만큼 뒤에 불이 꺼진다(ms)
-const TAPS = ['bird', 'bale', 'tree', 'post', 'dash'];
+const TAPS = ['bird', 'bale', 'tree', 'post', 'dash', 'stud'];
 const HOLDS = ['wire', 'wireLow', 'rail'];
 const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 것(위 전선과 아래 전선)
 const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
@@ -27,9 +28,13 @@ function mat(color) {
 const BALL = new THREE.IcosahedronGeometry(1, 1);
 const ROUGH = new THREE.IcosahedronGeometry(1, 0);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const DASH = new THREE.PlaneGeometry(2.1, 0.3).rotateX(-Math.PI / 2);
 const LIGHT = 0xffe6a8;
 const GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.35, depthWrite: false });
+// 노트가 된 물체의 굵은 윤곽선. 두께는 거리에 비례해 화면에서 비슷한 굵기로 보인다.
+const OUTLINE_COLOR = 0xfff1c9;
+const OUTLINE = 0.011; // 거리 1당 두께
+const HULL = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
+const FLAT = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.DoubleSide });
 
 function makeGlow() {
   const c = document.createElement('canvas');
@@ -43,19 +48,43 @@ function makeGlow() {
   return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false });
 }
 
-// 빛나는 부분. 중심이 원점(노트의 판정 위치)이다.
-const heads = {
-  dash(add) { add(DASH, LIGHT, [0, 0.005, 0], [1, 1, 1]); },
-  post(add) { add(BOX, 0xffb35c, [0, 0, 0.07], [0.12, 0.16, 0.03]); add.glow(0.9); },
-  tree(add) { add(BALL, LIGHT, [0, 0, 0], [0.3, 0.3, 0.3]); add(BOX, 0x6a4a35, [0, 0.33, 0], [0.24, 0.08, 0.24]); add.glow(1.7); },
-  bale(add) { add(BALL, LIGHT, [0, 0, 0], [0.32, 0.32, 0.32]); add(BOX, 0x6a4a35, [0, 0.35, 0], [0.26, 0.08, 0.26]); add.glow(1.9); },
-  bird(add) {
-    add(ROUGH, 0xfff0d4, [0, 0, 0], [0.26, 0.16, 0.16]);
-    add(ROUGH, 0xfff0d4, [-0.2, 0.08, 0], [0.1, 0.1, 0.1]);
-    add(BOX, 0xf2c48a, [-0.3, 0.07, 0], [0.08, 0.03, 0.03]);
-    add.glow(1.1);
-  },
-};
+// 전선 위의 새. 중심이 원점이다(다른 물체는 땅이 원점이다).
+function bird() {
+  const g = new THREE.Group();
+  const part = (geometry, color, pos, scale) => {
+    const m = new THREE.Mesh(geometry, mat(color));
+    m.position.set(...pos);
+    m.scale.set(...scale);
+    g.add(m);
+  };
+  part(ROUGH, 0x6b5446, [0, 0, 0], [0.26, 0.16, 0.16]);
+  part(ROUGH, 0x6b5446, [-0.2, 0.08, 0], [0.1, 0.1, 0.1]);
+  part(BOX, 0xe0a060, [-0.3, 0.07, 0], [0.08, 0.03, 0.03]);
+  return g;
+}
+
+// 노트가 된 물체: 길가의 그 물체와 같은 모양을 조금 밝게 칠하고 굵은 윤곽선을 두른다.
+// 원점이 고리의 중심(ROWS의 height)이 되도록 내려 둔다.
+function outlined(kind) {
+  const object = kind === 'bird' ? bird() : rowObject[kind]();
+  if (kind !== 'bird') object.position.y = -ROWS[kind].height;
+  const w = OUTLINE * ROWS[kind].depth;
+  for (const m of [...object.children]) {
+    m.material = mat(m.material.color.getHex());
+    m.geometry.computeBoundingBox();
+    const size = m.geometry.boundingBox.getSize(new THREE.Vector3());
+    const flat = Math.min(size.x, size.y, size.z) < 1e-4; // 길에 그린 선
+    const hull = new THREE.Mesh(m.geometry, flat ? FLAT : HULL);
+    hull.position.copy(m.position);
+    hull.rotation.copy(m.rotation);
+    // 회전 전 좌표에서 두께 w만큼 넓힌다.
+    hull.scale.set(...['x', 'y', 'z'].map((a) => (size[a] < 1e-4 ? 1 : m.scale[a] + (2 * w) / size[a])));
+    if (flat) hull.position.y -= 0.004;
+    hull.renderOrder = -1;
+    object.add(hull);
+  }
+  return object;
+}
 
 // scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
 export function createNotes(chart, scene, camera, ringCanvas) {
@@ -204,7 +233,7 @@ export function createNotes(chart, scene, camera, ringCanvas) {
     // relaxed: 종류 규칙(F)을 무시한다. crowded: 다른 노트와 겹쳐도 놓는다.
     function tryPlace(note, kinds, relaxed, crowded = false) {
       const base = HIT.left + (HIT.right - HIT.left) * THREE.MathUtils.clamp(note.x / 512, 0, 1);
-      const rank = (THREE.MathUtils.clamp(note.y, 0, 384) / 384) * 4;
+      const rank = (THREE.MathUtils.clamp(note.y, 0, 384) / 384) * RANKS;
       const recent = placed.slice(-RUN).map((p) => family(p.kind));
       const order = kinds
         .filter((k) => relaxed || (!full(k) && !(recent.length === RUN && recent.every((r) => r === family(k)))))
@@ -271,20 +300,7 @@ export function createNotes(chart, scene, camera, ringCanvas) {
       bead.add(light);
       overlay.add(bead);
     } else {
-      const add = (geometry, color, pos, scale) => {
-        const m = new THREE.Mesh(geometry, mat(color));
-        m.position.set(...pos);
-        m.scale.set(...scale);
-        head.add(m);
-        return m;
-      };
-      add.glow = (size) => {
-        const s = new THREE.Sprite(glow);
-        s.scale.setScalar(size);
-        s.renderOrder = -1;
-        head.add(s);
-      };
-      heads[p.kind](add);
+      head.add(outlined(p.kind));
     }
     overlay.add(head);
     live.set(i, { head, bead });

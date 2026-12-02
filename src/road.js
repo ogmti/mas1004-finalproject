@@ -18,12 +18,14 @@ export const ROWS = {
   bird: { name: '전선 위의 새', depth: WIRE.depth, rank: 0, ring: 0.6, share: 0.1 },
   wire: { name: '전선', depth: WIRE.depth, rank: 0, ring: 0.55, hold: true },
   wireLow: { name: '전선', family: 'wire', depth: WIRE.low.depth, rank: 0.5, ring: 0.55, hold: true },
-  bale: { name: '건초더미', depth: 25, height: 1.75, spacing: 10, rank: 1, ring: 0.95 },
-  tree: { name: '가로수', depth: 17, height: 3.1, spacing: 8, rank: 2, ring: 0.8 },
-  post: { name: '반사봉', depth: 12.4, height: 0.62, spacing: 5, rank: 3, ring: 0.55 },
+  bale: { name: '건초더미', depth: 25, height: 0.7, spacing: 10, rank: 1, ring: 1.0 },
+  tree: { name: '가로수', depth: 17, height: 2.9, spacing: 8, rank: 2, ring: 1.0 },
+  post: { name: '반사봉', depth: 12.4, height: 0.4, spacing: 5, rank: 3, ring: 0.5 },
   rail: { name: '가드레일', depth: RAIL.depth, height: RAIL.height, rank: 3, ring: 0.55, hold: true },
-  dash: { name: '차선 점선', depth: ROAD.lines[1], height: 0.01, spacing: 4, rank: 4, ring: 0.55 },
+  dash: { name: '차선 점선', depth: ROAD.lines[1], height: 0.01, spacing: 4, rank: 4, ring: 0.6 },
+  stud: { name: '도로 표지병', depth: ROAD.lines[0], height: 0.03, spacing: 2.5, rank: 5, ring: 0.42 },
 };
+export const RANKS = 6; // 채보 y(0~384)를 rank 0~RANKS로 옮긴다. 맨 아래(창 바로 앞 도로의 표지병)는 다른 줄보다 1.5배 몫을 받는다.
 export const SHARE = 0.35; // 한 종류가 전체 노트에서 차지할 수 있는 몫(새는 따로)
 export const RUN = 3; // 같은 종류가 이어질 수 있는 수
 
