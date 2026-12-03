@@ -327,7 +327,7 @@ export function createScenery(scene) {
     const arrow = new THREE.Mesh(ARROW, mat(0xd9cbb4));
     put(side, arrow, x + 30, 0, -(ROAD.lines[0] + ROAD.lines[1]) / 2, w);
   });
-  // 가드레일: RAIL.period마다 RAIL.length만큼. 화면 밖에서만 돌아가도록 짧은 토막으로 나눈다.
+  // 가드레일: RAIL.period마다 RAIL.length만큼(지금은 끊김 없이). 화면 밖에서만 돌아가도록 짧은 토막으로 나눈다.
   row(side, 2, RAIL.period, (x, w) => {
     if (x >= RAIL.length) return;
     put(side, railPiece(), x, 0, -RAIL.depth, w);

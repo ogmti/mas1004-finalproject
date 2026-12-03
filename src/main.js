@@ -8,6 +8,7 @@ import { loadSong } from './song.js';
 import { createJudge } from './judge.js';
 import { closingLine, createFeedback } from './feedback.js';
 import { createJourney, parseSource } from './journey.js';
+import { createRest } from './rest.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -19,6 +20,7 @@ const menu = document.getElementById('menu');
 const button = document.getElementById('start');
 const message = document.getElementById('message');
 const info = document.getElementById('debug');
+const clock = document.getElementById('clock');
 const prints = document.getElementById('prints');
 const nag = document.getElementById('nag');
 const resultBox = document.getElementById('result');
@@ -44,10 +46,23 @@ let notes = null;
 let judge = null;
 let feedback = null;
 let journey = null;
+let rest = null; // 긴 쉬는 구간의 창문 내리기, 과자 먹기
 let coasting = false; // 음악이 끝났지만 차가 아직 멈추는 중이거나 도착 대사를 하는 중
 let parked = false; // 집 앞에 멈춰 있다(다시 출발할 때까지 풍경이 움직이지 않는다)
 let skip = 0; // 개발용: 곡을 이 초부터 시작한다(longWay.skip = 125)
 let worst = 0; // 개발용: 판정 시각의 중심 차이 최댓값(px)
+
+// 창 유리(창문 내리기). v: 0 닫힘 ~ 1 다 내림. 창 모양을 따라 비스듬히 내려간다.
+const pane = document.getElementById('pane');
+let glassAt = null, glassOpen = 0;
+function setGlass(v) {
+  glassOpen = v;
+  if (!glassAt) return;
+  const { fill, edge } = glassAt(v);
+  pane.querySelector('.fill').setAttribute('d', fill);
+  pane.querySelector('.edge').setAttribute('d', edge);
+  pane.style.visibility = v >= 1 ? 'hidden' : '';
+}
 
 function resize() {
   const w = Math.max(innerWidth, 1), h = Math.max(innerHeight, 1);
@@ -57,7 +72,12 @@ function resize() {
   const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * Math.min(1, MAX_ASPECT / camera.aspect);
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tan));
   camera.updateProjectionMatrix();
-  const { outline } = drawCar(car, w, h, camera);
+  const { outline, glass } = drawCar(car, w, h, camera);
+  glassAt = glass;
+  pane.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  setGlass(glassOpen);
+  // 창 유리는 창 윤곽 안에만 보인다(창문을 내리면 창 아래로 들어가 사라진다).
+  document.getElementById('glass').style.clipPath = `polygon(${outline.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
   feedback?.resize(w, h, renderer.getPixelRatio());
   if (notes) {
     notes.resize(outline, w, h, renderer.getPixelRatio());
@@ -99,6 +119,7 @@ async function go() {
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
     judge.reset();
     feedback.reset();
+    rest.reset();
     journey.start(songTime, time);
     resultBox.hidden = true;
   } else if (song.state === 'paused') {
@@ -140,7 +161,9 @@ addEventListener('pointermove', (e) => {
 // 손가락마다 따로 센다(두 손가락으로 동시에 두 노트를 칠 수 있다).
 const finger = (e) => `pointer:${e.pointerId}`;
 addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !playing()) return;
+  if (e.button !== 0 || !playing() || e.target.closest?.('#rest')) return; // 쉬는 구간 버튼은 판정하지 않는다
+  // 과자 봉지가 나와 있으면 노트 대신 과자를 먹는다.
+  if (rest.eating()) return rest.eat();
   judge.press(finger(e), eventTime(e), e.clientX, e.clientY);
 });
 function lift(e) {
@@ -154,6 +177,7 @@ addEventListener('pointerup', (e) => { if (e.button === 0) lift(e); });
 addEventListener('pointercancel', lift);
 addEventListener('keydown', (e) => {
   if (!KEYS.includes(e.code) || e.repeat || !playing()) return;
+  if (rest.eating()) return rest.eat();
   judge.press(e.code, eventTime(e));
 });
 addEventListener('keyup', (e) => {
@@ -184,7 +208,12 @@ renderer.setAnimationLoop((now) => {
   if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
     journey.update(songTime, goodRun);
+    // 창문을 내리면 유리에 비친 판정선도 그만큼 옅어진다.
+    elements.line.style.opacity *= rest.update(songTime, state === 'playing');
     feedback.draw(songTime * 1000);
+    const c = Math.max(0, songTime);
+    clock.textContent = `${Math.floor(c / 60)}:${(c % 60).toFixed(1).padStart(4, '0')}`;
+    clock.hidden = false;
   }
   if (coasting && songTime >= journey.doneAt) {
     coasting = false;
@@ -214,6 +243,7 @@ if (debug) {
     get judge() { return judge; },
     get feedback() { return feedback; },
     get journey() { return journey; },
+    get rest() { return rest; },
     get songTime() { return songTime; },
     get time() { return time; },
     get skip() { return skip; },
@@ -234,6 +264,8 @@ function showResult() {
   feedback.reset();
   feedback.draw(0);
   journey.hide();
+  rest.reset();
+  clock.hidden = true;
   resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
   resultBox.style.whiteSpace = 'pre-line';
   resultBox.hidden = false;
@@ -265,6 +297,14 @@ async function load() {
   const sourceRes = await fetch(folder + 'source.txt').catch(() => null);
   const source = parseSource(sourceRes?.ok ? await sourceRes.text() : '');
   journey = createJourney({ scenery, song, notes, chart, source, feedback, elements });
+  rest = createRest({
+    els: {
+      box: document.getElementById('rest'), windowButton: document.getElementById('rest-window'),
+      snackButton: document.getElementById('rest-snack'), glass: setGlass,
+      bag: document.getElementById('snack'), line: elements.line,
+    },
+    ctx: song.ctx, feedback, playable: notes.playable,
+  });
   // 음악이 끝나면 판정을 마무리하고, 차가 멈추고 도착 대사를 마치면(루프에서) 결과를 보여 준다.
   song.onEnd = () => {
     judge.end(songTime * 1000);

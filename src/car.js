@@ -82,5 +82,16 @@ export function drawCar(svg, w, h, camera) {
       <path fill="#8a6a55" d="${band(height * 0.1, height * 0.115)}"/>
       <path fill="#4a3a32" d="${band(height * 0.17, height * 0.21, a.x + D * 0.08, a.x + D * 0.42)}"/>
     </g>`;
-  return { outline: inner.map(screen) };
+  // 창 유리: 창문을 v(0 닫힘 ~ 1 다 내림)만큼 내렸을 때의 유리 면과 윗변(화면 좌표 경로).
+  // 유리도 창과 같은 평면 위에 있어서, 윗변이 창틀처럼 왼쪽 먼 곳으로 모이며 비스듬히 내려간다.
+  const glass = (v) => {
+    const z = camera.position.z - D;
+    const top = b.y - (b.y - a.y) * v;
+    const at = (x, y) => new THREE.Vector3(x, y, z);
+    return {
+      fill: path([at(left, top), at(right, top), at(right, a.y - height), at(left, a.y - height)]),
+      edge: `M${screen(at(left, top)).map((n) => n.toFixed(1)).join(',')}L${screen(at(right, top)).map((n) => n.toFixed(1)).join(',')}`,
+    };
+  };
+  return { outline: inner.map(screen), glass };
 }

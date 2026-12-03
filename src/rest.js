@@ -1,0 +1,161 @@
+// 긴 쉬는 구간(노트 사이가 REST초 넘게 비는 곳)에 할 수 있는 것: 창문 내리기, 과자 먹기(개선 목록 25번).
+// 쉬는 구간에는 차 안 아래쪽에 버튼 두 개가 나오고, 사용자가 원하는 것만 고른다(둘 다 해도 된다).
+// - 창문 내리기: 유리가 내려가고 바람 소리가 난다. 유리에 비친 판정선도 함께 사라진다.
+// - 과자 먹기: 운전석 손이 과자 봉지를 내민다. 봉지가 나와 있는 동안 화면을 누르면 과자를 집어 먹는다.
+// 다음 노트가 오기 전에 창문은 저절로 올라가고 봉지도 들어간다. 움직임은 모두 곡의 시각을 따른다.
+const REST = 6; // 이만큼(초) 넘게 노트가 없으면 쉬는 구간
+const AFTER = 0.5; // 앞 노트가 끝나고 이만큼 뒤에 버튼이 나온다
+const BEFORE = 1.0; // 다음 노트 이만큼 전에는 창문과 봉지가 다 돌아와 있다
+const WINDOW_TIME = 1.6; // 창문이 끝까지 내려가거나 올라가는 시간
+const BAG_TIME = 0.6; // 봉지가 올라오고 내려가는 시간
+const CLOSE = WINDOW_TIME + 0.2; // 쉬는 구간이 끝나기 이만큼 전부터 저절로 되돌린다
+const OFFER = '과자 먹을래?'; // 쉬는 구간이 시작될 때 운전석에서 한 번
+
+// 노트 사이가 REST초 넘게 비는 곳(초). 끄는 노트는 끝나는 시각부터 센다.
+export function findRests(playable) {
+  const notes = [...playable].sort((a, b) => a.time - b.time);
+  const rests = [];
+  let end = notes[0].endTime ?? notes[0].time;
+  for (const n of notes.slice(1)) {
+    if ((n.time - end) / 1000 > REST) rests.push({ from: end / 1000 + AFTER, to: n.time / 1000 - BEFORE });
+    end = Math.max(end, n.endTime ?? n.time);
+  }
+  return rests;
+}
+
+// 잡음(바삭 소리, 바람 소리)
+function noise(ctx, seconds, spiky) {
+  const buffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * seconds), ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) {
+    // 바삭 소리는 작게 부서지는 소리가 몇 번 겹치도록 가끔 세게 튄다.
+    data[i] = (Math.random() * 2 - 1) * (spiky ? (Math.random() < 0.06 ? 1 : 0.35) : 1);
+  }
+  return buffer;
+}
+
+// els: { box(버튼 묶음), windowButton, snackButton, glass(v: 유리를 v만큼 내리는 함수), bag, line(판정선) }
+export function createRest({ els, ctx, feedback, playable }) {
+  const rests = findRests(playable);
+  const crunch = noise(ctx, 0.16, true);
+  let wind = null; // { gain } 창문이 열려 있는 동안 도는 바람 소리
+  let want = { window: false, snack: false }; // 사용자가 고른 것
+  let open = { window: 0, snack: 0 }; // 지금 얼마나 열렸는지(0~1)
+  let last = null; // 앞 프레임의 곡 시각(초)
+  let said = new Set();
+  let eaten = 0;
+  const ease = (v) => v * v * (3 - 2 * v);
+
+  // 곡의 시각 s(초)의 쉬는 구간 번호(없으면 -1)
+  const restAt = (s) => rests.findIndex(({ from, to }) => s >= from && s <= to);
+
+  function windSound(level) {
+    if (!wind && level > 0 && ctx.state === 'running') {
+      const src = new AudioBufferSourceNode(ctx, { buffer: noise(ctx, 2, false), loop: true });
+      const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 700, Q: 0.4 });
+      const gain = new GainNode(ctx, { gain: 0 });
+      src.connect(low).connect(gain).connect(ctx.destination);
+      src.start();
+      wind = { src, gain };
+    }
+    if (!wind) return;
+    wind.gain.gain.setTargetAtTime(0.16 * level, ctx.currentTime, 0.05);
+    if (level <= 0) {
+      wind.src.stop(ctx.currentTime + 0.3);
+      wind = null;
+    }
+  }
+
+  function crunchSound() {
+    if (ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const src = new AudioBufferSourceNode(ctx, { buffer: crunch, playbackRate: 0.85 + Math.random() * 0.3 });
+    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 2600, Q: 0.7 });
+    const gain = new GainNode(ctx, { gain: 0 });
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.5, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(band).connect(gain).connect(ctx.destination);
+    src.start(now);
+  }
+
+  // 봉지에서 과자 조각이 튀어 올랐다가 사라진다(입으로 가는 것처럼 화면 아래 가운데 쪽으로).
+  function crumbs() {
+    const box = els.bag.getBoundingClientRect();
+    const x0 = box.left + box.width * 0.71, y0 = box.top + box.height * 0.1; // 봉지 입구(그림의 오른쪽 부분)
+    for (let k = 0; k < 3; k++) {
+      const c = document.createElement('div');
+      c.className = 'crumb';
+      c.style.left = `${x0 + (Math.random() - 0.5) * 30}px`;
+      c.style.top = `${y0}px`;
+      document.body.append(c);
+      const dx = innerWidth * 0.12 + Math.random() * 60, dy = -40 - Math.random() * 50;
+      c.animate(
+        [
+          { transform: 'translate(0, 0) rotate(0deg) scale(1)', opacity: 1 },
+          { transform: `translate(${dx * 0.5}px, ${dy}px) rotate(${120 + k * 60}deg) scale(1.1)`, opacity: 1, offset: 0.45 },
+          { transform: `translate(${dx}px, ${dy * 0.2}px) rotate(${260 + k * 60}deg) scale(0.5)`, opacity: 0 },
+        ],
+        { duration: 520 + k * 60, easing: 'ease-out' },
+      ).onfinish = () => c.remove();
+    }
+    els.bag.animate([{ translate: '0 0' }, { translate: '0 6px' }, { translate: '0 0' }], { duration: 160 });
+  }
+
+  function label() {
+    els.windowButton.textContent = want.window ? '창문 올리기' : '창문 내리기';
+    els.snackButton.textContent = want.snack ? '과자 그만 먹기' : '과자 먹기';
+  }
+  els.windowButton.addEventListener('click', () => { want.window = !want.window; label(); });
+  els.snackButton.addEventListener('click', () => { want.snack = !want.snack; label(); });
+
+  return {
+    rests,
+    get eaten() { return eaten; },
+    get open() { return { ...open }; },
+    // 지금 누르면 과자를 먹는지(봉지가 거의 다 나와 있을 때)
+    eating: () => open.snack > 0.5,
+    eat() {
+      eaten++;
+      crunchSound();
+      crumbs();
+    },
+    // s: 곡의 시각(초). 판정선의 진하기를 돌려준다(창문이 열린 만큼 유리에 비친 선이 옅어진다).
+    update(s, playing) {
+      const i = restAt(s);
+      const closing = i < 0 || s > rests[i].to - CLOSE;
+      if (closing && (want.window || want.snack)) { want = { window: false, snack: false }; label(); }
+      // 앞 프레임과의 시각 차이만큼 목표 쪽으로 움직인다(멈추면 그대로, 건너뛰면 한 번에).
+      const dt = last === null ? 0 : s - last;
+      last = s;
+      const step = (now, target, time) => {
+        if (Math.abs(dt) > 1) return target ? 1 : 0;
+        return Math.min(1, Math.max(0, now + (target ? 1 : -1) * (Math.max(dt, 0) / time)));
+      };
+      open = { window: step(open.window, want.window, WINDOW_TIME), snack: step(open.snack, want.snack, BAG_TIME) };
+
+      els.box.hidden = !(i >= 0 && !closing);
+      els.glass(ease(open.window));
+      els.bag.hidden = open.snack <= 0;
+      els.bag.style.transform = `translateY(${(1 - ease(open.snack)) * 110}%) rotate(-7deg)`;
+      windSound(playing ? ease(open.window) : 0);
+      if (i >= 0 && s < rests[i].from + 1.5 && !said.has(i)) {
+        said.add(i);
+        feedback.speak(OFFER, s * 1000);
+      }
+      return 1 - ease(open.window);
+    },
+    reset() {
+      want = { window: false, snack: false };
+      open = { window: 0, snack: 0 };
+      last = null;
+      said = new Set();
+      eaten = 0;
+      label();
+      els.box.hidden = true;
+      els.bag.hidden = true;
+      els.glass(0);
+      windSound(0);
+    },
+  };
+}

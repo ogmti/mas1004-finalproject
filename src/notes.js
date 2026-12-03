@@ -18,6 +18,7 @@ const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 �
 const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
 const WIRES = { wire: WIRE.top, wireLow: WIRE.low.top, bird: WIRE.top };
 const SNAP = 30; // 노트 시각이 반 박 격자에서 이만큼(ms) 안이면 줄의 물체에 놓을 수 있다
+const MARGIN = 8; // 판정 순간 고리와 창틀(화면 끝) 사이에 남길 여백(px)
 
 const materials = new Map();
 function mat(color) {
@@ -227,17 +228,29 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
       }
       return false;
     };
-    // 판정 순간(끌기는 끝날 때까지)에 창 안에 보이는지
-    const seen = (p) => {
-      const end = p.hold ? p.time + p.hold.d : p.time;
-      for (let t = p.time; t <= end; t += 50) {
-        const q = pointAt(p.kind, p.hold ? beadXi(p, t) : p.xi, t);
-        if (!visible(q.x, q.y)) return false;
+    // 판정 순간(끌기는 끝날 때까지) 고리가 창 안에서 얼마나 여유 있게 보이는지(px, 음수면 잘림).
+    // 고리 중심에서 위아래 좌우로 반지름만큼 떨어진 점이 창 안이어야 한다. 전선은 위쪽이 잘리기 쉽다(개선 목록 28번).
+    const room = (p, t) => {
+      const q = pointAt(p.kind, p.hold ? beadXi(p, t) : p.xi, t);
+      const r = q.unit * ROWS[p.kind].ring;
+      if (!visible(q.x, q.y)) return -r;
+      let lo = -r, hi = 60; // 네 점이 모두 창 안인 가장 큰 여유를 찾는다
+      for (let k = 0; k < 12; k++) {
+        const m = (lo + hi) / 2, d = r + m;
+        if (visible(q.x, q.y - d) && visible(q.x, q.y + d) && visible(q.x - d, q.y) && visible(q.x + d, q.y)) lo = m;
+        else hi = m;
       }
-      const q = pointAt(p.kind, p.hold ? beadXi(p, end) : p.xi, end);
-      return visible(q.x, q.y);
+      return lo;
     };
+    const roomOf = (p) => {
+      const end = p.hold ? p.time + p.hold.d : p.time;
+      let worst = room(p, end);
+      for (let t = p.time; t < end; t += 50) worst = Math.min(worst, room(p, t));
+      return worst;
+    };
+    const seen = (p) => roomOf(p) >= MARGIN;
     const onRail = (xi, L) => {
+      if (RAIL.length >= RAIL.period) return true; // 끊김 없는 가드레일
       const s = (((xi - phase) % RAIL.period) + RAIL.period) % RAIL.period;
       return s <= RAIL.length - 1.5 && s - L >= 0.5;
     };
@@ -285,14 +298,22 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
       const kinds = note.type === 'slider' ? HOLDS : TAPS;
       let p = tryPlace(note, kinds, false) ?? tryPlace(note, kinds, true) ?? tryPlace(note, kinds, true, true);
       if (!p) {
-        // 놓을 곳이 없으면 겹치더라도 전선(끌기) 또는 전선 위의 새에 둔다.
-        const kind = kinds === HOLDS ? 'wire' : 'bird';
-        const xi = lineXi(kind, note.time);
-        p = { kind, xi, time: note.time, hitX: xi + dist(note.time), goal: LINE, tight: true, hold: null };
-        if (note.type === 'slider') {
-          const d = note.endTime - note.time;
-          p.hold = { d, d1: d / note.slides, slides: note.slides, L: dist(d) };
+        // 놓을 곳이 없으면 겹치거나 조금 잘리더라도, 이 노트를 놓을 수 있는 자리 중 가장 잘 보이는 곳에 둔다.
+        let best = null;
+        for (const kind of kinds) {
+          let hold = null;
+          if (note.type === 'slider') {
+            const d = note.endTime - note.time;
+            hold = { d, d1: d / note.slides, slides: note.slides, L: dist(d) };
+          }
+          for (const { xi, key } of spots(kind, note, hold?.L ?? 0)) {
+            if (key && used.has(key)) continue;
+            const q = { kind, xi, time: note.time, hold, hitX: xi + dist(note.time), goal: LINE, tight: true };
+            q.room = roomOf(q);
+            if (!best || q.room > best.room) best = q;
+          }
         }
+        p = best; // 새와 전선은 어디에나 올 수 있어 늘 자리가 하나는 있다.
       }
       counts[family(p.kind)]++;
       placed.push(p);

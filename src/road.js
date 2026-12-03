@@ -3,20 +3,22 @@ export const DRIVE = 7;
 export const ROAD = { near: -5, far: 12, lines: [5.4, 8.25, 11.5] }; // lines: 흰 선의 거리
 
 // 전봇대와 전선. 전선은 전봇대 사이에서 처진다(scenery.js의 pole과 같은 모양).
-// 전선은 세 가닥이고, 창에 가까운 두 가닥(위, 아래)을 노트에 쓴다.
-export const WIRE = { spacing: 22, depth: 14.2, top: 8.25, sag: 3.6, low: { depth: 14.5, top: 7.45 } };
+// 전선은 세 가닥(창에 가까운 위, 먼 위, 아래)이다. 화면에서 맨 윗줄로 보이는 창에 가까운 위 가닥은
+// 판정선 자리에서 화면 위로 벗어나므로 노트에 쓰지 않고, 아래 두 가닥(먼 위 far, 아래 low)만 쓴다(개선 목록 28번).
+export const WIRE = { spacing: 22, depth: 14.2, top: 8.25, sag: 3.6, far: { depth: 15.8 }, low: { depth: 14.5, top: 7.45 } };
 export const wireHeight = (u, top = WIRE.top) => top - WIRE.sag * u * (1 - u); // u: 전봇대 사이 0~1
 
-// 가드레일은 period마다 length만큼만 있다.
-export const RAIL = { period: 120, length: 90, depth: 12.9, height: 0.55 };
+// 가드레일(도로와 들판을 나누는 낮은 가림막). period마다 length만큼 있다.
+// 끊긴 곳의 끄는 노트가 높은 전선으로 가서 잘 안 보였기 때문에 끊김 없이 잇는다(length = period, 개선 목록 28번).
+export const RAIL = { period: 120, length: 120, depth: 12.9, height: 0.55 };
 
 // 노트가 될 수 있는 것. 모두 실제 길처럼 일정한 간격(spacing)으로 늘어서 있고, 그중 하나가 빛나면 노트다.
 // spacing이 없으면 아무 데나 올 수 있다(전선 위의 새, 전선, 가드레일).
 // rank: 화면 위쪽(먼 곳, 높은 곳)일수록 작다. 채보의 y로 고를 때 쓴다.
 // hold: 꾹 누르고 선을 따라 끄는 노트(슬라이더)
 export const ROWS = {
-  bird: { name: '전선 위의 새', depth: WIRE.depth, rank: 0, ring: 0.6, share: 0.1 },
-  wire: { name: '전선', depth: WIRE.depth, rank: 0, ring: 0.55, hold: true },
+  bird: { name: '전선 위의 새', depth: WIRE.far.depth, rank: 0, ring: 0.6, share: 0.1 },
+  wire: { name: '전선', depth: WIRE.far.depth, rank: 0, ring: 0.55, hold: true },
   wireLow: { name: '전선', family: 'wire', depth: WIRE.low.depth, rank: 0.5, ring: 0.55, hold: true },
   bale: { name: '건초더미', depth: 25, height: 0.7, spacing: 10.5, rank: 1, ring: 1.0 },
   tree: { name: '가로수', depth: 17, height: 2.9, spacing: 7, rank: 2, ring: 1.0 },

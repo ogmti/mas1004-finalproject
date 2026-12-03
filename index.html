@@ -48,6 +48,29 @@
   #line::after { content: ''; position: absolute; left: 50%; top: 3%; bottom: 6%; width: 2px; transform: translateX(-50%);
     background: linear-gradient(transparent, rgba(255, 250, 235, 0.9) 15%, rgba(255, 250, 235, 0.9) 85%, transparent);
     box-shadow: 0 0 8px rgba(255, 240, 210, 0.6); }
+  /* 곡의 시각(창 왼쪽 위 구석). 쉬는 구간 같은 곳을 시각으로 말할 수 있게 한다. */
+  #clock { position: fixed; left: 12px; top: 10px; margin: 0; padding: 3px 9px; font: 600 14px ui-monospace, monospace;
+    color: #fbe9cb; background: #4a3a3299; border-radius: 7px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #clock[hidden] { display: none; }
+  /* 창 유리(창 윤곽으로 잘라 둔다, main.js). 평소엔 거의 투명하고, 창문을 내리면 아래로 내려간다(rest.js). */
+  #glass { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #pane { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #pane .fill { fill: rgba(225, 235, 240, 0.05); }
+  #pane .edge { fill: none; stroke: rgba(255, 252, 240, 0.6); stroke-width: 3; }
+  /* 긴 쉬는 구간의 버튼(rest.js). 창 아래 차 안쪽에 나온다. */
+  #rest { position: fixed; left: 50%; bottom: 2.2vh; transform: translateX(-50%); display: flex; gap: 10px;
+    font-family: system-ui, sans-serif; }
+  #rest[hidden] { display: none; }
+  #rest button { font: inherit; font-size: 15px; padding: 8px 16px; color: #4a3a32; background: #fbe9cb;
+    border: 3px solid #4a3a32; border-radius: 10px; cursor: pointer; white-space: nowrap; }
+  #rest button:hover { background: #ffd98a; }
+  /* 운전석에서 건네는 과자 봉지(rest.js). 창 아래 차 안쪽에서 올라온다. */
+  #snack { position: fixed; left: 20vw; bottom: -3vh; width: clamp(140px, 19vw, 260px); pointer-events: none;
+    transform-origin: 70% 100%; filter: drop-shadow(0 6px 10px #2a1e1a66); }
+  #snack[hidden] { display: none; }
+  #snack svg { display: block; width: 100%; height: auto; }
+  .crumb { position: fixed; width: 14px; height: 11px; margin: -5px 0 0 -7px; pointer-events: none; background: #f2c46b;
+    clip-path: polygon(0 30%, 40% 0, 100% 20%, 85% 85%, 30% 100%); box-shadow: inset 0 0 0 2px #c98a3a; }
   #debug { position: fixed; top: 8px; right: 8px; margin: 0; padding: 6px 10px; font: 12px ui-monospace, monospace;
     color: #fff; background: #000a; pointer-events: none; }
 </style>
@@ -56,12 +79,29 @@
 <body>
 <div id="sky"></div>
 <canvas id="view"></canvas>
+<div id="glass"><svg id="pane" aria-hidden="true"><path class="fill"/><path class="edge"/></svg></div>
 <div id="line"></div>
 <canvas id="prints"></canvas>
 <canvas id="rings"></canvas>
 <svg id="car" aria-hidden="true"></svg>
+<div id="rest" hidden><button id="rest-window" type="button">창문 내리기</button><button id="rest-snack" type="button">과자 먹기</button></div>
 <div id="card" hidden><b></b><span></span><span></span></div>
 <p id="count" hidden></p>
+<p id="clock" hidden></p>
+<div id="snack" hidden><svg viewBox="-90 0 210 190" aria-hidden="true">
+  <!-- 운전석에서 뻗은 팔(소매)과 봉지를 쥔 손 -->
+  <path d="M-96 196 L-8 132" stroke="#4a3a32" stroke-width="40" stroke-linecap="round"/>
+  <path d="M-96 196 L-8 132" stroke="#7a8aa0" stroke-width="33" stroke-linecap="round"/>
+  <path d="M14 18 L22 10 L30 18 L38 10 L46 18 L54 10 L62 18 L70 10 L78 18 L86 10 L94 18 L102 10 L108 18
+           L112 150 L8 150 Z" fill="#e2733d" stroke="#4a3a32" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M16 30 H106" stroke="#b8532a" stroke-width="3"/>
+  <ellipse cx="60" cy="86" rx="36" ry="30" fill="#fbe9cb" stroke="#4a3a32" stroke-width="3"/>
+  <path d="M40 92 L52 72 L70 74 L80 92 L62 104 Z" fill="#f2c46b" stroke="#c98a3a" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M30 128 H90" stroke="#fbe9cb" stroke-width="5" stroke-linecap="round"/>
+  <ellipse cx="2" cy="128" rx="17" ry="15" fill="#efc39c" stroke="#4a3a32" stroke-width="3.5"/>
+  <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#4a3a32" stroke-width="7" stroke-linecap="round"/>
+  <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#efc39c" stroke-width="3.5" stroke-linecap="round"/>
+</svg></div>
 <div id="nag" hidden><span class="who">운전석</span><p></p></div>
 <div id="menu">
   <p id="result" hidden></p>
