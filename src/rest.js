@@ -1,6 +1,7 @@
-// 긴 쉬는 구간(노트 사이가 REST초 넘게 비는 곳)에 할 수 있는 것: 창문 내리기, 과자 먹기(개선 목록 25번).
+// 긴 쉬는 구간(노트 사이가 REST초 넘게 비는 곳)에 할 수 있는 것: 사진 찍기, 과자 먹기(개선 목록 25번, 4-3단계).
 // 쉬는 구간에는 차 안 아래쪽에 버튼 두 개가 나오고, 사용자가 원하는 것만 고른다(둘 다 해도 된다).
-// - 창문 내리기: 유리가 내려가고 바람 소리가 난다. 유리에 비친 판정선도 함께 사라진다.
+// - 사진 찍기: 창문이 내려가고(바람 소리, 유리에 비친 판정선도 함께 사라진다) 다 내려가면 찰칵 찍힌다.
+//   창문은 쉬는 구간이 끝날 때까지 열려 있어 바로 더 찍을 수 있다. 한 곡에 photos.js의 MAX장까지.
 // - 과자 먹기: 운전석 손이 과자 봉지를 내민다. 봉지가 나와 있는 동안 화면을 누르면 과자를 집어 먹는다.
 // 다음 노트가 오기 전에 창문은 저절로 올라가고 봉지도 들어간다. 움직임은 모두 곡의 시각을 따른다.
 const REST = 6; // 이만큼(초) 넘게 노트가 없으면 쉬는 구간
@@ -34,8 +35,9 @@ function noise(ctx, seconds, spiky) {
   return buffer;
 }
 
-// els: { box(버튼 묶음), windowButton, snackButton, glass(v: 유리를 v만큼 내리는 함수), bag, line(판정선) }
-export function createRest({ els, ctx, feedback, playable }) {
+// els: { box(버튼 묶음), photoButton, snackButton, glass(v: 유리를 v만큼 내리는 함수), bag, line(판정선) }
+// camera: { count, max, take(s) } 사진(photos.js). take는 찍기를 부탁하고 성공하면 true
+export function createRest({ els, ctx, feedback, playable, camera }) {
   const rests = findRests(playable);
   const crunch = noise(ctx, 0.16, true);
   let wind = null; // { gain } 창문이 열려 있는 동안 도는 바람 소리
@@ -102,11 +104,19 @@ export function createRest({ els, ctx, feedback, playable }) {
     els.bag.animate([{ translate: '0 0' }, { translate: '0 6px' }, { translate: '0 0' }], { duration: 160 });
   }
 
+  let shoot = false; // 창문이 다 내려가면 찍는다
   function label() {
-    els.windowButton.textContent = want.window ? '창문 올리기' : '창문 내리기';
+    const n = camera.count;
+    els.photoButton.textContent = n >= camera.max ? `사진 다 찍었어요 ${n}/${camera.max}` : `사진 찍기 ${n}/${camera.max}`;
+    els.photoButton.disabled = n >= camera.max || shoot;
     els.snackButton.textContent = want.snack ? '과자 그만 먹기' : '과자 먹기';
   }
-  els.windowButton.addEventListener('click', () => { want.window = !want.window; label(); });
+  els.photoButton.addEventListener('click', () => {
+    if (camera.count >= camera.max) return;
+    want.window = true;
+    shoot = true;
+    label();
+  });
   els.snackButton.addEventListener('click', () => { want.snack = !want.snack; label(); });
 
   return {
@@ -124,7 +134,7 @@ export function createRest({ els, ctx, feedback, playable }) {
     update(s, playing) {
       const i = restAt(s);
       const closing = i < 0 || s > rests[i].to - CLOSE;
-      if (closing && (want.window || want.snack)) { want = { window: false, snack: false }; label(); }
+      if (closing && (want.window || want.snack || shoot)) { want = { window: false, snack: false }; shoot = false; label(); }
       // 앞 프레임과의 시각 차이만큼 목표 쪽으로 움직인다(멈추면 그대로, 건너뛰면 한 번에).
       const dt = last === null ? 0 : s - last;
       last = s;
@@ -134,6 +144,11 @@ export function createRest({ els, ctx, feedback, playable }) {
       };
       open = { window: step(open.window, want.window, WINDOW_TIME), snack: step(open.snack, want.snack, BAG_TIME) };
 
+      if (shoot && open.window >= 1) {
+        shoot = false;
+        camera.take(s);
+        label();
+      }
       els.box.hidden = !(i >= 0 && !closing);
       els.glass(ease(open.window));
       els.bag.hidden = open.snack <= 0;
@@ -147,6 +162,7 @@ export function createRest({ els, ctx, feedback, playable }) {
     },
     reset() {
       want = { window: false, snack: false };
+      shoot = false;
       open = { window: 0, snack: 0 };
       last = null;
       said = new Set();

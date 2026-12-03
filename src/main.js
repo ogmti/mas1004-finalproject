@@ -9,6 +9,7 @@ import { createJudge } from './judge.js';
 import { closingLine, createFeedback } from './feedback.js';
 import { createJourney, parseSource } from './journey.js';
 import { createRest } from './rest.js';
+import { createPhotos, MAX as MAX_PHOTOS } from './photos.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -46,7 +47,9 @@ let notes = null;
 let judge = null;
 let feedback = null;
 let journey = null;
-let rest = null; // 긴 쉬는 구간의 창문 내리기, 과자 먹기
+let rest = null; // 긴 쉬는 구간의 사진 찍기, 과자 먹기
+let photos = null; // 창밖 사진과 도착 엽서
+let photoRect = { x: 0, y: 0, w: 1, h: 1 }; // 사진에 담을 창밖 영역(CSS px)
 let coasting = false; // 음악이 끝났지만 차가 아직 멈추는 중이거나 도착 대사를 하는 중
 let parked = false; // 집 앞에 멈춰 있다(다시 출발할 때까지 풍경이 움직이지 않는다)
 let skip = 0; // 개발용: 곡을 이 초부터 시작한다(longWay.skip = 125)
@@ -74,6 +77,9 @@ function resize() {
   camera.updateProjectionMatrix();
   const { outline, glass } = drawCar(car, w, h, camera);
   glassAt = glass;
+  // 사진 영역: 창 가운데쯤의 3:2 영역(차 내부는 따로 그리므로 찍히지 않는다)
+  const ph = Math.min(h * 0.78, (w * 0.8) / 1.5);
+  photoRect = { x: Math.max(0, w * 0.6 - ph * 0.75), y: Math.max(0, h * 0.44 - ph / 2), w: ph * 1.5, h: ph };
   pane.setAttribute('viewBox', `0 0 ${w} ${h}`);
   setGlass(glassOpen);
   // 창 유리는 창 윤곽 안에만 보인다(창문을 내리면 창 아래로 들어가 사라진다).
@@ -119,6 +125,8 @@ async function go() {
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
     judge.reset();
     feedback.reset();
+    photos.reset();
+    album.hidden = true;
     rest.reset();
     journey.start(songTime, time);
     resultBox.hidden = true;
@@ -226,6 +234,8 @@ renderer.setAnimationLoop((now) => {
     renderer.clearDepth();
     renderer.render(notes.overlay, camera);
   }
+  // 사진은 풍경을 그린 바로 뒤에 찍어야 캔버스가 비어 있지 않다.
+  photos?.grab(photoRect, renderer.getPixelRatio());
   if (debug && notes) {
     info.textContent = `${state}  ${songTime.toFixed(3)}s  노트 ${notes.playable.length}개 (화면 ${notes.liveCount})`
       + `\n판정 시각의 중심 차이 최대 ${worst.toFixed(4)}px  출력 지연 ${(song.latency * 1000).toFixed(1)}ms`;
@@ -244,6 +254,7 @@ if (debug) {
     get feedback() { return feedback; },
     get journey() { return journey; },
     get rest() { return rest; },
+    get photos() { return photos; },
     get songTime() { return songTime; },
     get time() { return time; },
     get skip() { return skip; },
@@ -270,7 +281,47 @@ function showResult() {
   resultBox.style.whiteSpace = 'pre-line';
   resultBox.hidden = false;
   showMenu('다시 출발하기', '도착했어요');
+  if (photos.shots.length) develop('film');
 }
+
+// 도착 엽서: 찍은 사진을 고른 화풍으로 바꿔 보여 주고 저장할 수 있게 한다(모델은 여기서만 돈다).
+const album = document.getElementById('album');
+let developing = 0;
+async function develop(style) {
+  const id = ++developing;
+  album.hidden = false;
+  album.querySelectorAll('[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === style)));
+  const cardsBox = album.querySelector('.cards'), status = album.querySelector('.status');
+  const total = photos.shots.length;
+  cardsBox.replaceChildren();
+  status.textContent = `사진을 ${photos.styles[style].name} 화풍으로 현상하는 중… (0/${total})`;
+  try {
+    const cards = await photos.develop(style, journey.title, (i) => {
+      if (id === developing) status.textContent = `사진을 ${photos.styles[style].name} 화풍으로 현상하는 중… (${i + 1}/${total})`;
+    });
+    if (id !== developing) return;
+    cards.forEach((card, i) => {
+      const url = card.toDataURL('image/png');
+      const figure = document.createElement('figure');
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = `창밖 사진 ${i + 1}`;
+      img.style.setProperty('--tilt', `${[-2, 1.5, -1][i % 3]}deg`);
+      const save = document.createElement('a');
+      save.href = url;
+      save.download = `the-long-way-home-${style}-${i + 1}.png`;
+      save.className = 'save';
+      save.textContent = '저장';
+      figure.append(img, save);
+      cardsBox.append(figure);
+    });
+    status.textContent = '화풍 바꾸기 모델(Magenta)로 현상했어요. 저장을 누르면 기기에 저장돼요.';
+  } catch (e) {
+    console.error(e);
+    if (id === developing) status.textContent = `현상하지 못했어요: ${e.message}`;
+  }
+}
+album.querySelectorAll('[data-style]').forEach((b) => b.addEventListener('click', () => develop(b.dataset.style)));
 
 async function load() {
   const chart = await loadChart(CHART_URL);
@@ -297,13 +348,15 @@ async function load() {
   const sourceRes = await fetch(folder + 'source.txt').catch(() => null);
   const source = parseSource(sourceRes?.ok ? await sourceRes.text() : '');
   journey = createJourney({ scenery, song, notes, chart, source, feedback, elements });
+  photos = createPhotos({ view: canvas, sky: elements.sky, flash: document.getElementById('flash'), ctx: song.ctx });
   rest = createRest({
     els: {
-      box: document.getElementById('rest'), windowButton: document.getElementById('rest-window'),
+      box: document.getElementById('rest'), photoButton: document.getElementById('rest-photo'),
       snackButton: document.getElementById('rest-snack'), glass: setGlass,
       bag: document.getElementById('snack'), line: elements.line,
     },
     ctx: song.ctx, feedback, playable: notes.playable,
+    camera: { get count() { return photos.count; }, max: MAX_PHOTOS, take: (s) => photos.take(s, journey.scene) },
   });
   // 음악이 끝나면 판정을 마무리하고, 차가 멈추고 도착 대사를 마치면(루프에서) 결과를 보여 준다.
   song.onEnd = () => {

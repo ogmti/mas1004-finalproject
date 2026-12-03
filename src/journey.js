@@ -59,6 +59,7 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   // 곡 정보 카드(읽지 못한 줄은 뺀다)
   const difficulty = chart.tags.match(/difficulty=([\d.]+)/)?.[1];
   const title = source.title || chart.title;
+  let lastScene = SCENES[0].name;
   card.querySelector('b').textContent = title;
   const [line1, line2] = card.querySelectorAll('span');
   line1.textContent = [source.artist, mmss(duration)].filter(Boolean).join(' · ');
@@ -154,8 +155,12 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
     get doneAt() { return stopAt + (awake ? AWAKE_AFTER : 0) + LAST_LINE; },
 
     // s: 곡 시각(초), good: 놓친 노트가 적었는지(두 번째 대사)
+    // 지금 하늘의 이름(늦은 오후, 노을 …)과 곡 제목. 엽서에 쓴다.
+    get scene() { return lastScene; },
+    title,
     update(s, good) {
       const scene = daylight(forced ?? clamp01(s / duration));
+      lastScene = scene;
       // 곡 정보 카드
       card.hidden = s >= CARD_UNTIL + CARD_FADE;
       card.style.opacity = clamp01(1 - (s - CARD_UNTIL) / CARD_FADE).toFixed(3);
