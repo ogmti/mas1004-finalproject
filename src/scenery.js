@@ -165,14 +165,58 @@ function stud() {
   return g;
 }
 
-export const rowObject = { tree: roadTree, bale: () => bale(), post: delineator, dash: dashMark, stud };
+// look(정수)마다 늘 같은 난수. 노트로 빛나는 물체가 풍경의 그 물체와 같은 모양이 되게 한다.
+function lookRand(look) {
+  let s = (Math.imul(look + 1, 2654435761) >>> 0) || 1;
+  return (a = 0, b = 1) => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return a + (((t ^ (t >>> 14)) >>> 0) / 4294967296) * (b - a);
+  };
+}
 
-// 들판에 누워 있는 둥근 건초더미
-function bale() {
+// 멀리 있는 작은 집(노트가 될 수 있다). look마다 크기와 색이 조금씩 다르다.
+function farHouse(look = 0) {
+  const r = lookRand(look);
+  const p = (list) => list[Math.floor(r(0, list.length))];
   const g = new THREE.Group();
-  add(g, BALE, 0xd9b45e, [0, 0.7, 0], [0.7, 0.9, 0.7]).rotation.x = Math.PI / 2;
+  const w = r(3.2, 4.6), h = r(2.1, 2.8), d = r(2.6, 3.4);
+  add(g, BOX, p([0xead3ae, 0xe6cda8, 0xd9bd9c, 0xf0dfc0]), [0, h / 2, 0], [w, h, d]);
+  add(g, ROOF, p([0xa8553c, 0x8c4a3a, 0x5f6f78, 0x9a6a4a]), [0, h + 0.62, 0], [w * 1.14, 1.25, d * 1.14]);
+  add(g, BOX, 0x6b4a3a, [w * 0.22, 0.7, d / 2 + 0.01], [0.7, 1.4, 0.02]);
+  add(g, BOX, 0xf2d7a0, [-w * 0.22, h * 0.6, d / 2 + 0.01], [0.8, 0.7, 0.02]);
   return g;
 }
+
+// 낮게 뜬 작은 구름(노트가 될 수 있다). 하늘의 큰 구름과 같은 색을 쓰고, look마다 모양이 다르다.
+// 다른 줄처럼 원점은 땅이고, 고리의 중심(ROWS.cloud.height)에 구름이 뜬다.
+function lowCloud(look = 0) {
+  const r = lookRand(look);
+  const g = new THREE.Group();
+  const n = Math.floor(r(2, 5));
+  for (let i = 0; i < n; i++) {
+    const s = r(1.3, 2.3) * (i === Math.floor(n / 2) ? 1.15 : 1);
+    const puff = new THREE.Mesh(CLOUD, CLOUD_MAT);
+    puff.position.set((i - (n - 1) / 2) * r(1.9, 2.5), ROWS.cloud.height + r(-0.4, 0.4), r(-0.8, 0.8));
+    puff.scale.set(s * 1.25, s * 0.72, s * 0.8);
+    g.add(puff);
+  }
+  return g;
+}
+
+// 들판에 누워 있는 둥근 건초더미. look마다 놓인 방향이 다르다.
+function bale(look = 0) {
+  const r = lookRand(look);
+  const g = new THREE.Group();
+  add(g, BALE, 0xd9b45e, [0, 0.7, 0], [0.7, 0.9, 0.7]).rotation.x = Math.PI / 2;
+  g.rotation.y = r(-0.7, 0.7);
+  return g;
+}
+
+export const rowObject = {
+  tree: roadTree, post: delineator, dash: dashMark, stud, bale, house: farHouse, cloud: lowCloud,
+};
 
 function railPiece() {
   const g = new THREE.Group();
@@ -311,9 +355,8 @@ export function createScenery(scene) {
   row(near, WIRE.spacing, 264, (x, w) => put(near, pole(WIRE.spacing), x, 0, -WIRE.depth - 0.8, w));
   row(near, 13, 234, (x, w) => put(near, tree(), x + rand(-5, 5), 0, rand(-34, -21), w));
 
-  // 노트가 될 수 있는 줄(road.js의 ROWS)은 흔들지 않고 정확히 같은 간격으로 놓는다.
-  const field = layer('field', DRIVE, 10);
-  row(field, ROWS.bale.spacing, 140, (x, w) => put(field, bale(), x, 0, -ROWS.bale.depth, w, 'bale'));
+  // 길의 것(표지병, 차선, 반사봉, 가로수)은 실제 도로처럼 정확히 같은 간격으로 놓는다(아래 roadside).
+  // 들판과 하늘의 것(구름, 집, 건초더미)은 아래 free에서 불규칙하게 놓는다.
 
   const signs = layer('signs', DRIVE, 10);
   row(signs, 150, 300, (x, w) => put(signs, sign(), x + 75, 0, -ROAD.far - 0.7, w));
@@ -350,10 +393,16 @@ export function createScenery(scene) {
   let stopAt = null;
   // 집을 가리는 물체(집보다 앞이거나 바로 뒤의 나무, 집, 건초더미, 표지판)는 멈출 때 그 자리에 오는 바퀴에서만 숨긴다.
   // 그 바퀴는 화면 밖 왼쪽에서 시작하므로 화면 안에서 갑자기 사라지는 일이 없다.
-  const BLOCKERS = ['trees', 'field', 'signs', 'roadside', 'hills'];
+  const BLOCKERS = ['trees', 'signs', 'roadside', 'hills'];
   const lap = (it, speed, right, time) => Math.floor((baseX(it) + speed * time - right) / it.width);
   function setHome(at) {
     stopAt = at;
+    for (const fr of Object.values(free)) {
+      for (const it of fr.items) {
+        if (it.hidden) { it.object.visible = true; it.hidden = false; }
+        hideForHome(it);
+      }
+    }
     for (const name of BLOCKERS) {
       const { speed, right, items } = layers[name];
       for (const it of items) {
@@ -369,7 +418,99 @@ export function createScenery(scene) {
     }
   }
 
+  // 들판과 하늘의 것(구름, 집, 건초더미, 개선 목록 29번 다시): 같은 간격으로 늘어서면 풍경이 음악에 맞춰
+  // 설계된 것처럼 보이므로, 노트인 물체는 그 노트가 판정선을 지나는 자리에만 두고(setFree)
+  // 나머지는 몇 채씩 모인 마을, 띄엄띄엄 놓인 건초더미, 제각각인 구름처럼 불규칙하게 채운다.
+  // 되풀이하지 않고 왼쪽(아직 안 보인 곳)으로 계속 만들어 가며, 오른쪽으로 지나간 것은 지운다.
+  // 좌표: 물체 x = base + DRIVE * 풍경 시각. 노트의 ξ와는 base = ξ - phase 관계다(notes.js).
+  const FREE_LEFT = -330; // 이보다 왼쪽은 깊이 60까지 어느 창 비율에서도 아직 안 보이는 곳
+  const FREE_RIGHT = 30; // 이보다 오른쪽은 지나간 곳
+  const FREE = {
+    // size: 한 무리의 수, inner: 무리 안의 간격, outer: 무리 사이의 간격, y·z: 노트가 아닌 것의 높이·거리 흔들림
+    cloud: { make: lowCloud, size: [1, 2], inner: [9, 14], outer: [24, 80], y: [-4, 5], z: [-14, 12], clear: 10 },
+    house: { make: farHouse, size: [1, 5], inner: [5.5, 10], outer: [28, 120], y: [0, 0], z: [-7, 9], clear: 6.5 },
+    bale: { make: bale, size: [1, 4], inner: [2.4, 5], outer: [8, 45], y: [0, 0], z: [-4, 5], clear: 2.6 },
+  };
+  const free = {};
+  let now = 0; // 마지막 update의 풍경 시각
+  for (const [kind, f] of Object.entries(FREE)) {
+    free[kind] = { ...f, kind, items: [], notes: [], frontier: FREE_RIGHT + 40, left: 0, r: lookRand(kind.length * 101) };
+  }
+  // 다음 물체까지의 간격(무리 안이면 짧게, 무리가 끝나면 길게)
+  function gap(fr) {
+    if (fr.left > 0) {
+      fr.left--;
+      return fr.r(...fr.inner);
+    }
+    fr.left = Math.floor(fr.r(fr.size[0], fr.size[1] + 1)) - 1;
+    return fr.r(...fr.outer);
+  }
+  function addFree(fr, base, look, note) {
+    const object = fr.make(look);
+    const y = note ? 0 : fr.r(...fr.y), z = -ROWS[fr.kind].depth + (note ? 0 : fr.r(...fr.z));
+    object.position.set(base + DRIVE * now, y, z);
+    scene.add(object);
+    const it = { object, base, note, kind: fr.kind };
+    fr.items.push(it);
+    hideForHome(it);
+    return it;
+  }
+  // frontier에서 왼쪽으로 to까지 채운다. 노트 자리 가까이에는 두지 않는다.
+  function fill(fr, to) {
+    while (fr.frontier > to) {
+      fr.frontier -= gap(fr);
+      if (fr.notes.some((b) => Math.abs(b - fr.frontier) < fr.clear)) continue;
+      addFree(fr, fr.frontier, Math.floor(fr.r(0, 100000)), false);
+    }
+  }
+  for (const fr of Object.values(free)) fill(fr, FREE_LEFT - 200);
+
+  // notes.js가 노트 자리를 정할 때마다 부른다. list: { kind: [{ base, look }] }
+  // 이미 보이는 곳(FREE_LEFT보다 오른쪽)의 물체는 그대로 두고, 아직 안 보인 왼쪽만 새로 만든다.
+  function setFree(list) {
+    const cut = FREE_LEFT - DRIVE * now;
+    for (const [kind, fr] of Object.entries(free)) {
+      const notes = (list[kind] ?? []).slice().sort((a, b) => b.base - a.base);
+      fr.notes = notes.map((n) => n.base);
+      fr.items = fr.items.filter((it) => {
+        const drop = it.base < cut || (!it.note && fr.notes.some((b) => Math.abs(b - it.base) < fr.clear));
+        if (drop) scene.remove(it.object);
+        return !drop;
+      });
+      for (const n of notes) {
+        if (!fr.items.some((it) => it.note && Math.abs(it.base - n.base) < 0.01)) addFree(fr, n.base, n.look, true);
+      }
+      fr.frontier = cut;
+      fr.left = 0;
+      fill(fr, Math.min(cut, ...fr.notes) - 300);
+    }
+  }
+  function updateFree(time) {
+    for (const fr of Object.values(free)) {
+      if (fr.frontier + DRIVE * time > FREE_LEFT - 150) fill(fr, fr.frontier - 400);
+      fr.items = fr.items.filter((it) => {
+        const x = it.base + DRIVE * time;
+        if (x > FREE_RIGHT) scene.remove(it.object);
+        else it.object.position.x = x;
+        return x <= FREE_RIGHT;
+      });
+    }
+  }
+  // 집에 멈출 때 집을 가리는 것(구름은 높이 떠서 빼고)은, 아직 안 보이는 동안에만 숨긴다.
+  function hideForHome(it) {
+    if (stopAt === null) return;
+    const k = -it.object.position.z / HOME.depth;
+    if (k > 2.2 || it.kind === 'cloud') return;
+    const x = it.base + DRIVE * stopAt;
+    if (Math.abs(x - homeX * k) < HOME.half * k + 3 && it.base + DRIVE * now < FREE_LEFT) {
+      it.object.visible = false;
+      it.hidden = true;
+    }
+  }
+
   function update(time) {
+    now = time;
+    updateFree(time);
     if (ease) {
       ease.at ??= time;
       const u = Math.min((time - ease.at) / SHIFT_EASE, 1);
@@ -390,7 +531,8 @@ export function createScenery(scene) {
   }
   update(0);
   return {
-    layers, update, setHome,
+    layers, update, setHome, setFree,
+    get free() { return free; },
     // 노트가 될 수 있는 줄을 줄마다 shift(m)만큼 민다(notes.js가 판정선에 맞춰 정한다).
     // 갑자기 튀지 않게 SHIFT_EASE초 동안 가장 가까운 쪽으로 미끄러진다.
     setRowShift(shift) {

@@ -6,17 +6,21 @@ import { rowObject } from './scenery.js';
 // 모든 노트는 판정선(화면 가로 LINE의 세로선)을 지나는 순간이 판정 시각이다(4-2단계).
 // 간격이 일정한 줄은 반 박마다 물체가 판정선을 지나도록 줄 전체를 조금 밀어 둔다(onShift → scenery).
 // 슬라이더는 빛나는 전선이나 가드레일 구간이 되고, 판정선 위에 멈춘 점 밑으로 지나간다. 끝날 때까지 누르고 있으면 된다.
+// 단, 0.5초 이하의 짧은 슬라이더는 누르는 노트로 친다(개선 목록 29번: 슬라이드가 너무 많았다).
 export const APPROACH = 1000; // 판정 이만큼 전부터 고리가 줄어든다(ms)
 export const GOOD = 100; // 좋음 구간: 판정 시각 ± 이만큼(ms). 이때만 "지금" 모양이 된다(4단계 판정과 같다).
 const BURST = 320; // 맞혔을 때 고리가 퍼지며 사라지는 시간(ms)
 const HOLD_FADE = 500; // 끄는 노트가 끝난 뒤 빛나는 선과 점이 서서히 사라지는 시간(ms)
 const RING_IN = 200, RING_OUT = 150; // 고리가 나타나고 사라지는 시간(ms)
 const NOT_NEXT = 0.45; // 다음에 칠 노트가 아닌 고리의 진하기
-const TAPS = ['bird', 'bale', 'tree', 'post', 'dash', 'stud'];
+const SHORT_HOLD = 520; // 이 길이(ms) 이하의 슬라이더는 누르는 노트로(0.5초짜리까지, 채보의 반올림 오차 20ms 포함)
+const TAPS = ['bird', 'cloud', 'house', 'bale', 'tree', 'post', 'dash', 'stud'];
 const HOLDS = ['wire', 'wireLow', 'rail'];
 const family = (kind) => ROWS[kind].family ?? kind; // 같은 종류로 세는 것(위 전선과 아래 전선)
 const group = (kind) => (['bird', 'wire', 'wireLow'].includes(kind) ? 'wire' : kind); // 화면에서 가까이 있는 것끼리
 const WIRES = { wire: WIRE.top, wireLow: WIRE.low.top, bird: WIRE.top };
+const MAX_LEAD = 2; // 곡이 시작되기 전에 차가 먼저 달릴 수 있는 시간(초)
+const VARIETY = 0.2; // 고를 때 이미 나온 노트 하나를 채보 높이 차이 이만큼(rank)으로 친다
 const SNAP = 30; // 노트 시각이 반 박 격자에서 이만큼(ms) 안이면 줄의 물체에 놓을 수 있다
 const MARGIN = 8; // 판정 순간 고리와 창틀(화면 끝) 사이에 남길 여백(px)
 
@@ -67,8 +71,8 @@ function bird() {
 
 // 노트가 된 물체: 길가의 그 물체와 같은 모양을 조금 밝게 칠하고 굵은 윤곽선을 두른다.
 // 원점이 고리의 중심(ROWS의 height)이 되도록 내려 둔다.
-function outlined(kind) {
-  const object = kind === 'bird' ? bird() : rowObject[kind]();
+function outlined(kind, look) {
+  const object = kind === 'bird' ? bird() : rowObject[kind](look);
   if (kind !== 'bird') object.position.y = -ROWS[kind].height;
   const w = OUTLINE * ROWS[kind].depth;
   for (const m of [...object.children]) {
@@ -90,8 +94,14 @@ function outlined(kind) {
 
 // scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
 // onShift(shift): 줄마다 밀어야 할 거리(m). scenery.setRowShift에 넘긴다.
-export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) {
-  const playable = chart.notes.filter((n) => n.type !== 'spinner');
+// onPlace(list): 들판과 하늘의 것(ROWS의 free)의 노트 자리 { kind: [{ base, look }] }. scenery.setFree에 넘긴다.
+export function createNotes(chart, scene, camera, ringCanvas, { onShift, onPlace } = {}) {
+  // 짧은 슬라이더(SHORT_HOLD 이하)는 누르는 노트로 친다(개선 목록 29번). 채보 파일은 그대로이고 노트 수도 같다.
+  const playable = chart.notes
+    .filter((n) => n.type !== 'spinner')
+    .map((n) => (n.type === 'slider' && n.endTime - n.time <= SHORT_HOLD
+      ? { ...n, type: 'circle', endTime: undefined, slides: undefined, wasSlider: true }
+      : n));
   // 반 박 격자: 첫 노트에 걸린 박자의 시작 시각과 반 박 길이. 차가 반 박에 BEAT_STEP만큼 가야 쓸 수 있다.
   const firstTime = Math.min(...playable.map((n) => n.time));
   const beat = (chart.beats ?? []).filter((b) => b.time <= firstTime).at(-1) ?? chart.beats?.[0];
@@ -210,7 +220,11 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
 
     // 같은 선 위의 다른 노트와 겹치는지
     const clash = (p) => {
-      const span = (q) => (q.hold ? [q.xi - q.hold.L - 0.5, q.xi + 0.5] : [q.xi - 0.6, q.xi + 0.6]);
+      const span = (q) => {
+        if (q.hold) return [q.xi - q.hold.L - 0.5, q.xi + 0.5];
+        const h = ROWS[q.kind].half ?? 0.6;
+        return [q.xi - h, q.xi + h];
+      };
       const [a0, a1] = span(p);
       for (let j = placed.length - 1; j >= 0 && p.time - placed[j].time < 6000; j--) {
         const q = placed[j];
@@ -273,9 +287,11 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
     function tryPlace(note, kinds, relaxed, crowded = false) {
       const rank = (THREE.MathUtils.clamp(note.y, 0, 384) / 384) * RANKS;
       const recent = placed.slice(-RUN).map((p) => family(p.kind));
+      const score = (k) => Math.abs(ROWS[k].rank - rank) + counts[family(k)] * VARIETY;
       const order = kinds
         .filter((k) => relaxed || (!full(k) && !(recent.length === RUN && recent.every((r) => r === family(k)))))
-        .sort((a, b) => Math.abs(ROWS[a].rank - rank) - Math.abs(ROWS[b].rank - rank) || counts[family(a)] - counts[family(b)]);
+        // 채보의 높이(y)에 가까운 줄을 고르되, 지금까지 적게 나온 종류를 더 앞에 둔다(개선 목록 29번: 종류가 한정적이었다).
+        .sort((a, b) => score(a) - score(b) || counts[family(a)] - counts[family(b)]);
       for (const kind of order) {
         let hold = null;
         if (note.type === 'slider') {
@@ -285,6 +301,9 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
         for (const { xi, key } of spots(kind, note, hold?.L ?? 0)) {
           if (key && used.has(key)) continue;
           const p = { kind, xi, time: note.time, hold, hitX: xi + dist(note.time), relaxed, tight: crowded };
+          // 먼 줄(구름은 창 왼쪽 끝에서 판정선까지 약 26초)은 곡 앞부분에서 창밖에서 들어올 시간이 없으면 쓰지 않는다.
+          // 안 그러면 그 노트 때문에 곡이 시작되기 전에 오래 달려야 한다.
+          if ((p.hitX - rowInfo[kind].from) / DRIVE - note.time / 1000 > MAX_LEAD) continue;
           if (!seen(p) || (!crowded && clash(p))) continue;
           p.goal = LINE;
           if (key) used.add(key);
@@ -316,8 +335,12 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
         p = best; // 새와 전선은 어디에나 올 수 있어 늘 자리가 하나는 있다.
       }
       counts[family(p.kind)]++;
+      if (ROWS[p.kind].free) p.look = (placed.length * 7919 + 13) % 100000; // 물체 모양(scenery.js의 lookRand)
       placed.push(p);
     });
+    const free = {};
+    for (const p of placed) if (ROWS[p.kind].free) (free[p.kind] ??= []).push({ base: p.xi - phase, look: p.look });
+    onPlace?.(free);
   }
 
   function spawn(i) {
@@ -351,7 +374,7 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift } = {}) 
       live.set(i, { head, bead, fades });
       return;
     }
-    head.add(outlined(p.kind));
+    head.add(outlined(p.kind, p.look));
     overlay.add(head);
     live.set(i, { head, bead });
   }

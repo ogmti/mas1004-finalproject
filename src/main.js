@@ -292,33 +292,58 @@ async function develop(style) {
   album.hidden = false;
   album.querySelectorAll('[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === style)));
   const cardsBox = album.querySelector('.cards'), status = album.querySelector('.status');
-  const total = photos.shots.length;
-  cardsBox.replaceChildren();
-  status.textContent = `사진을 ${photos.styles[style].name} 화풍으로 현상하는 중… (0/${total})`;
+  const total = photos.shots.length, name = photos.styles[style].name;
+  let done = 0;
+  const say = (text, busy) => {
+    status.textContent = text;
+    status.classList.toggle('busy', busy);
+  };
+  // 로딩 표시(개선 목록 30번): 찍은 사진을 흐릿하게 깔고 빛이 지나가는 "현상 중" 자리를 먼저 놓고,
+  // 한 장씩 끝나는 대로 엽서로 바꾼다. 움직임은 CSS(transform)라 모델이 도는 동안에도 멈추지 않는다.
+  const figures = photos.shots.map((shot, i) => {
+    const figure = document.createElement('figure');
+    const frame = document.createElement('div');
+    frame.className = 'developing';
+    frame.style.setProperty('--tilt', `${[-2, 1.5, -1][i % 3]}deg`);
+    const raw = document.createElement('img');
+    raw.src = shot.image.toDataURL('image/jpeg', 0.7);
+    raw.alt = '';
+    const label = document.createElement('span');
+    label.textContent = '현상 중';
+    frame.append(raw, label);
+    figure.append(frame);
+    return figure;
+  });
+  cardsBox.replaceChildren(...figures);
+  say(`${name} 화풍 모델을 불러오는 중… (처음 한 번은 조금 걸려요)`, true);
   try {
-    const cards = await photos.develop(style, journey.title, (i) => {
-      if (id === developing) status.textContent = `사진을 ${photos.styles[style].name} 화풍으로 현상하는 중… (${i + 1}/${total})`;
+    await photos.develop(style, journey.title, {
+      ready() {
+        if (id === developing) say(`${name} 화풍으로 현상하는 중… (0/${total})`, true);
+      },
+      each(i, card) {
+        if (id !== developing) return;
+        const url = card.toDataURL('image/png');
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = `창밖 사진 ${i + 1}`;
+        img.className = 'fresh';
+        img.style.setProperty('--tilt', `${[-2, 1.5, -1][i % 3]}deg`);
+        const save = document.createElement('a');
+        save.href = url;
+        save.download = `the-long-way-home-${style}-${i + 1}.png`;
+        save.className = 'save';
+        save.textContent = '저장';
+        figures[i].replaceChildren(img, save);
+        done = i + 1;
+        if (done < total) say(`${name} 화풍으로 현상하는 중… (${done}/${total})`, true);
+      },
     });
     if (id !== developing) return;
-    cards.forEach((card, i) => {
-      const url = card.toDataURL('image/png');
-      const figure = document.createElement('figure');
-      const img = document.createElement('img');
-      img.src = url;
-      img.alt = `창밖 사진 ${i + 1}`;
-      img.style.setProperty('--tilt', `${[-2, 1.5, -1][i % 3]}deg`);
-      const save = document.createElement('a');
-      save.href = url;
-      save.download = `the-long-way-home-${style}-${i + 1}.png`;
-      save.className = 'save';
-      save.textContent = '저장';
-      figure.append(img, save);
-      cardsBox.append(figure);
-    });
-    status.textContent = '화풍 바꾸기 모델(Magenta)로 현상했어요. 저장을 누르면 기기에 저장돼요.';
+    say('화풍 바꾸기 모델(Magenta)로 현상했어요. 저장을 누르면 기기에 저장돼요.', false);
   } catch (e) {
     console.error(e);
-    if (id === developing) status.textContent = `현상하지 못했어요: ${e.message}`;
+    if (id === developing) say(`현상하지 못했어요: ${e.message}`, false);
   }
 }
 album.querySelectorAll('[data-style]').forEach((b) => b.addEventListener('click', () => develop(b.dataset.style)));
@@ -327,7 +352,10 @@ async function load() {
   const chart = await loadChart(CHART_URL);
   const folder = CHART_URL.slice(0, CHART_URL.lastIndexOf('/') + 1);
   const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename));
-  notes = createNotes(chart, scene, camera, rings, { onShift: (shift) => scenery.setRowShift(shift) });
+  notes = createNotes(chart, scene, camera, rings, {
+    onShift: (shift) => scenery.setRowShift(shift),
+    onPlace: (list) => scenery.setFree(list),
+  });
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
   feedback = createFeedback({ canvas: prints, bubble: nag, ctx: song.ctx });

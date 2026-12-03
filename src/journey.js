@@ -5,7 +5,8 @@ import * as THREE from 'three';
 const STOP = 4; // 마지막 판정이 끝난 뒤 차가 멈추기까지 걸리는 시간(초)
 const LAST_JUDGE = 0.16; // 마지막 노트 끝에서 판정이 끝나기까지(판정 창 ok, judge.js)
 const CARD_UNTIL = 5; // 곡 정보 카드가 보이는 곡 시각(초). 그 뒤 CARD_FADE 동안 사라진다.
-const CARD_FADE = 0.5;
+const CARD_FADE = 0.8;
+const CARD_RISE = 0.8; // 곡 정보 카드가 떠오르는 시간(초)
 const LINES = { arrive: '다 왔어~', awake: '안 자고 있었네? 다 왔으니까 내리자' };
 const AWAKE_AFTER = 1.8; // 두 번째 대사는 첫 대사 뒤 이만큼 지나서
 const LAST_LINE = 2.4; // 마지막 대사를 읽을 시간. 그 뒤 결과가 나온다.
@@ -163,7 +164,10 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
       lastScene = scene;
       // 곡 정보 카드
       card.hidden = s >= CARD_UNTIL + CARD_FADE;
-      card.style.opacity = clamp01(1 - (s - CARD_UNTIL) / CARD_FADE).toFixed(3);
+      // 출발하면 0.8초 동안 떠오르고, CARD_UNTIL부터 CARD_FADE 동안 사라진다.
+      const rise = clamp01(s / CARD_RISE);
+      card.style.opacity = Math.min(rise, clamp01(1 - (s - CARD_UNTIL) / CARD_FADE)).toFixed(3);
+      card.style.transform = `translateY(${((1 - rise) ** 2 * 14).toFixed(1)}px)`;
       // 카운트다운
       const c = counts.findLast((c) => s >= c.at && s < c.at + beat);
       count.hidden = !c;

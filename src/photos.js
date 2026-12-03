@@ -159,20 +159,27 @@ export function createPhotos({ view, sky, flash, ctx }) {
       cards = {};
       shutter();
     },
-    // 찍은 사진을 화풍 style로 바꾼 엽서들. onEach(i): 한 장 끝날 때마다
-    async develop(style, title, onEach) {
-      if (cards[style]) return cards[style];
+    // 찍은 사진을 화풍 style로 바꾼 엽서들.
+    // on.ready(): 모델을 다 불러왔을 때, on.each(i, card): 한 장 끝날 때마다(로딩 표시를 바꾸는 데 쓴다)
+    async develop(style, title, on = {}) {
+      if (cards[style]) {
+        cards[style].forEach((card, i) => on.each?.(i, card));
+        return cards[style];
+      }
       const m = await getModel();
       const styleImage = await loadImage(STYLES[style].src);
+      on.ready?.();
       const out = [];
       for (const [i, shot] of shots.entries()) {
+        // 모델이 도는 동안 화면이 멈춰 보이지 않게, 한 장 바꾸기 전에 화면을 한 번 그리게 둔다.
+        await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
         const data = finish(await m.stylize(shot.image, styleImage, STRENGTH), shot.image, style);
         const c = document.createElement('canvas');
         c.width = data.width;
         c.height = data.height;
         c.getContext('2d').putImageData(data, 0, 0);
         out.push(postcard(c, shot, title));
-        onEach?.(i);
+        on.each?.(i, out[i]);
       }
       cards[style] = out;
       return out;
