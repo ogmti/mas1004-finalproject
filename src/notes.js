@@ -27,7 +27,7 @@ const MARGIN = 8; // 판정 순간 고리와 창틀(화면 끝) 사이에 남길
 const materials = new Map();
 function mat(color) {
   if (!materials.has(color)) {
-    materials.set(color, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.6, flatShading: true }));
+    materials.set(color, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.6 }));
   }
   return materials.get(color);
 }
@@ -94,7 +94,7 @@ function outlined(kind, look) {
 
 // scene: 풍경. 빛나는 부분은 풍경 위에 따로(overlay) 그려 나무 뒤에서도 보이게 한다.
 // onShift(shift): 줄마다 밀어야 할 거리(m). scenery.setRowShift에 넘긴다.
-// onPlace(list): 들판과 하늘의 것(ROWS의 free)의 노트 자리 { kind: [{ base, look }] }. scenery.setFree에 넘긴다.
+// onPlace(list, phase): 들판과 하늘의 것(ROWS의 free)의 노트 자리 { kind: [{ base, look }] }와 phase. scenery.setFree에 넘긴다.
 export function createNotes(chart, scene, camera, ringCanvas, { onShift, onPlace } = {}) {
   // 짧은 슬라이더(SHORT_HOLD 이하)는 누르는 노트로 친다(개선 목록 29번). 채보 파일은 그대로이고 노트 수도 같다.
   const playable = chart.notes
@@ -340,7 +340,7 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift, onPlace
     });
     const free = {};
     for (const p of placed) if (ROWS[p.kind].free) (free[p.kind] ??= []).push({ base: p.xi - phase, look: p.look });
-    onPlace?.(free);
+    onPlace?.(free, phase);
   }
 
   function spawn(i) {

@@ -1,6 +1,6 @@
-// 판정에 대한 반응: 맞힘 소리, 빈 창문의 손자국, 운전석 부모님의 잔소리(페널티 대신).
+// 판정에 대한 반응: 맞힘 소리, 누른 자리의 손가락 끝 자국, 운전석 부모님의 잔소리(페널티 대신).
 // 시각은 모두 곡의 시각(ms)이라 일시정지하면 함께 멈춘다.
-const PRINT_LIFE = 3500; // 김 서린 손자국이 마르는 시간
+const TIP_LIFE = 2600; // 손가락 끝 자국이 마르는 시간
 const LABEL_LIFE = 700; // 판정 글자가 떠올랐다가 사라지는 시간
 // 판정 글자: 맞히면 따뜻한 색, 놓치거나 일찍 누르면 차가운 회색
 const LABELS = {
@@ -68,21 +68,56 @@ export function createFeedback({ canvas, bubble, ctx }) {
     osc.stop(now + 0.25);
   }
 
-  // 김 서린 손자국(개선 목록 27번). 김 서린 유리에 손을 대면 닿은 곳만 김이 닦여 투명해진다.
-  // 그래서 손 모양을 선으로 그리지 않고, 옅은 김을 깐 뒤 손가락 마디, 손가락 끝, 손바닥 두덩, 엄지 자리를
-  // 끊긴 자국으로 지운다. 가장자리는 물기로 번지고, 아래로 물줄기가 조금 흐르고, 둘레에 물방울이 맺힌다.
-  // 찍을 때 한 번 그려 두고(makePrint) 매 프레임에는 옅어지게만 그린다. k: 0(막 찍음)~1(다 마름)
+  // 김 서린 유리의 자국(개선 목록 27번). 유리에 손이 닿으면 닿은 곳만 김이 닦여 투명해진다.
+  // 4-4단계 d에서 손바닥 자국은 없애고 손가락 끝 자국(makeTip)만 남겼다.
+  // 찍을 때 한 번 그려 두고 매 프레임에는 옅어지게만 그린다. k: 0(막 찍음)~1(다 마름)
   function hand(p, k) {
-    const fade = k < 0.06 ? k / 0.06 : 1 - ((k - 0.06) / 0.94) ** 1.3;
+    const fade = (k < 0.06 ? k / 0.06 : 1 - ((k - 0.06) / 0.94) ** 1.3) * (p.alpha ?? 1);
+    const size = p.size;
     g.save();
     g.globalAlpha = fade;
     g.translate(p.x, p.y);
     g.rotate(p.angle);
-    g.drawImage(p.image, -PRINT_SIZE / 2, -PRINT_SIZE / 2 - 10, PRINT_SIZE, PRINT_SIZE);
+    g.drawImage(p.image, -size / 2, -size / 2, size, size);
     g.restore();
   }
 
-  const PRINT_SIZE = 190; // 손자국 그림의 크기(px)
+  // 손가락 끝 자국(4-4단계 d): 노트를 누른 자리의 유리에 손가락 끝이 닿아 김이 동그랗게 닦인 자국.
+  // 손바닥 자국보다 훨씬 작고 옅다. 닿은 곳 둘레에만 옅은 김이 있고, 가운데는 닦여 투명하다.
+  // 사용자 요청으로 더 흐릿하고 옅게: 김을 옅게, 가장자리를 많이 번지게, 결 무늬는 없앴다.
+  const TIP_SIZE = 72;
+  function makeTip() {
+    const scale = Math.min(devicePixelRatio || 1, 2);
+    printScale = scale;
+    const c = document.createElement('canvas');
+    c.width = c.height = Math.round(TIP_SIZE * scale);
+    const x = c.getContext('2d');
+    x.scale(scale, scale);
+    x.translate(TIP_SIZE / 2, TIP_SIZE / 2);
+    const fog = x.createRadialGradient(0, 0, 4, 0, 0, 34);
+    fog.addColorStop(0, 'rgba(232, 236, 238, 0.24)');
+    fog.addColorStop(0.55, 'rgba(232, 236, 238, 0.12)');
+    fog.addColorStop(1, 'rgba(232, 236, 238, 0)');
+    x.fillStyle = fog;
+    x.fillRect(-TIP_SIZE / 2, -TIP_SIZE / 2, TIP_SIZE, TIP_SIZE);
+    x.globalCompositeOperation = 'destination-out';
+    soft(x, 6, () => {
+      x.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      blobPath(x, jitter(1), jitter(1), 8.5 + jitter(1), 11 + jitter(1.2), jitter(0.4), 0.1);
+      x.fill();
+    });
+    // 둘레의 작은 물방울(아주 옅게)
+    x.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 4; i++) {
+      const a = Math.random() * Math.PI * 2;
+      x.fillStyle = `rgba(255, 255, 255, ${0.08 + Math.random() * 0.08})`;
+      x.beginPath();
+      x.arc(Math.cos(a) * 11.5, Math.sin(a) * 14, 0.5 + Math.random() * 0.8, 0, Math.PI * 2);
+      x.fill();
+    }
+    return c;
+  }
+
   const jitter = (n) => (Math.random() * 2 - 1) * n;
   // 울퉁불퉁한 타원(물기 번진 가장자리)
   function blobPath(c, x, y, rx, ry, rot, rough = 0.16) {
@@ -112,76 +147,6 @@ export function createFeedback({ canvas, bubble, ctx }) {
     c.translate(-1000, 0);
     draw();
     c.restore();
-  }
-
-  // 오른손 손바닥(엄지가 왼쪽). 원점은 손바닥 가운데. 자국 하나: [x, y, 반지름 x, 반지름 y, 기울기]
-  // 손바닥은 두덩 세 개, 손가락은 마디 세 개(엄지는 두 개)가 따로 찍히고, 접히는 곳은 김이 남는다.
-  // 손가락: [밑동 x, 밑동 y, 기울기, 길이, 굵기(반지름)]
-  const FINGERS = [[-14, -16, -0.22, 38, 4.6], [-4, -18, -0.06, 44, 4.8], [6.5, -17, 0.08, 41, 4.7], [16, -12, 0.26, 31, 4.1]];
-  const THUMB = [-19, 8, -1.0, 30, 6];
-  const along = ([x, y, tilt, len, w], at, size) =>
-    [x + Math.sin(tilt) * len * at, y - Math.cos(tilt) * len * at, w * 0.85, len * size, tilt];
-  const PADS = [
-    [-8, 14, 12, 17, 0.25], [11, 15, 10, 16, -0.1], [-1, -4, 19, 8, 0.05],
-    along(THUMB, 0.4, 0.24), along(THUMB, 0.8, 0.22),
-    ...FINGERS.flatMap((f) => [along(f, 0.2, 0.15), along(f, 0.52, 0.15), along(f, 0.84, 0.17)]),
-  ];
-  function makePrint() {
-    const scale = Math.min(devicePixelRatio || 1, 2);
-    printScale = scale;
-    const c = document.createElement('canvas');
-    c.width = c.height = Math.round(PRINT_SIZE * scale);
-    const x = c.getContext('2d');
-    x.scale(scale, scale);
-    x.translate(PRINT_SIZE / 2, PRINT_SIZE / 2 + 10);
-    // 1) 옅은 김: 가운데가 조금 진하고 가장자리로 갈수록 사라진다.
-    const fog = x.createRadialGradient(0, -8, 10, 0, -8, 88);
-    fog.addColorStop(0, 'rgba(232, 236, 238, 0.42)');
-    fog.addColorStop(0.6, 'rgba(232, 236, 238, 0.26)');
-    fog.addColorStop(1, 'rgba(232, 236, 238, 0)');
-    x.fillStyle = fog;
-    x.fillRect(-PRINT_SIZE / 2, -PRINT_SIZE / 2 - 10, PRINT_SIZE, PRINT_SIZE);
-    // 김의 거친 결: 아주 작은 점을 흩뿌린다.
-    x.fillStyle = 'rgba(255, 255, 255, 0.18)';
-    for (let i = 0; i < 260; i++) {
-      const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 80;
-      x.fillRect(Math.cos(a) * d, Math.sin(a) * d - 8, 1.2, 1.2);
-    }
-    // 2) 손이 닿은 곳은 김이 닦여 투명해진다(조금 남겨 둔다).
-    x.globalCompositeOperation = 'destination-out';
-    const k = 0.92 + jitter(0.08); // 손 크기도 조금씩 다르게
-    for (const [px, py, rx, ry, rot] of PADS) {
-      soft(x, 3.5, () => {
-        x.fillStyle = 'rgba(0, 0, 0, 0.85)';
-        blobPath(x, (px + jitter(1)) * k, (py + jitter(1)) * k, rx * k, ry * k, rot + jitter(0.08));
-        x.fill();
-      });
-    }
-    // 아래로 흐르는 물줄기(닦인 자국)
-    for (let i = 0; i < 2; i++) {
-      const sx = jitter(12), sy = 24 + Math.random() * 6, len = 6 + Math.random() * 16;
-      soft(x, 1.5, () => {
-        x.strokeStyle = 'rgba(0, 0, 0, 0.5)';
-        x.lineWidth = 1.6 + Math.random() * 1.2;
-        x.lineCap = 'round';
-        x.beginPath();
-        x.moveTo(sx, sy);
-        x.quadraticCurveTo(sx + jitter(2), sy + len / 2, sx + jitter(2), sy + len);
-        x.stroke();
-      });
-    }
-    // 3) 닦인 가장자리와 둘레에 맺힌 작은 물방울
-    x.globalCompositeOperation = 'source-over';
-    for (let i = 0; i < 26; i++) {
-      const [px, py, rx, ry] = PADS[i % PADS.length];
-      const a = Math.random() * Math.PI * 2, d = 1.35 + Math.random() * 0.5;
-      const dx = (px + Math.cos(a) * rx * d) * k, dy = (py + Math.sin(a) * ry * d) * k;
-      x.fillStyle = `rgba(255, 255, 255, ${0.18 + Math.random() * 0.2})`;
-      x.beginPath();
-      x.arc(dx, dy, 0.5 + Math.random() * 1.1, 0, Math.PI * 2);
-      x.fill();
-    }
-    return c;
   }
 
   return {
@@ -222,14 +187,20 @@ export function createFeedback({ canvas, bubble, ctx }) {
         chime(result);
       }
     },
+    // 노트를 맞힌 자리에 손가락 끝 자국
+    tap(x, y, t) {
+      prints = prints.filter((p) => Math.hypot(p.x - x, p.y - y) > 12 || t - p.at > 300);
+      prints.push({ x, y, at: t, angle: (Math.random() - 0.5) * 0.6, image: makeTip(), size: TIP_SIZE, life: TIP_LIFE });
+    },
+    // 노트가 없을 때 누르면: 예전의 손바닥 대신 아주 옅은 손가락 끝 자국만 남긴다(최소화).
     stray(x, y, t) {
-      prints.push({ x, y, at: t, angle: (Math.random() - 0.5) * 0.5, image: makePrint() });
+      prints.push({ x, y, at: t, angle: (Math.random() - 0.5) * 0.6, image: makeTip(), size: TIP_SIZE, life: TIP_LIFE, alpha: 0.5 });
     },
     draw(t) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      prints = prints.filter((p) => t - p.at < PRINT_LIFE && t >= p.at);
-      for (const p of prints) hand(p, (t - p.at) / PRINT_LIFE);
+      prints = prints.filter((p) => t - p.at < p.life && t >= p.at);
+      for (const p of prints) hand(p, (t - p.at) / p.life);
       labels = labels.filter((l) => t - l.at < LABEL_LIFE && t >= l.at);
       g.font = '700 24px system-ui, sans-serif';
       g.textAlign = 'center';

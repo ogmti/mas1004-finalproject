@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DRIVE, RAIL, ROAD, ROWS, WIRE } from './road.js';
+import { LOW } from './quality.js';
 
 // 창밖은 -z, 차의 앞쪽은 -x이므로 풍경은 +x로 움직인다. 카메라는 앞쪽으로 LOOK_AHEAD만큼 돌아 있다.
 // 땅 위의 것은 같은 속도로 움직이고 원근 때문에 가까울수록 화면에서 빨라진다.
@@ -17,21 +18,48 @@ function rand(a = 0, b = 1) {
 }
 const pick = (list) => list[Math.floor(rand(0, list.length))];
 
+// 물체는 매끈하게 비춘다(각지지 않게, plan.md 결정 11). 하늘의 환경광도 받는다(look.js).
 const materials = new Map();
+const surface = (o) => new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0, ...o });
 function mat(color, fog = true) {
   const key = `${color}/${fog}`;
-  if (!materials.has(key)) materials.set(key, new THREE.MeshLambertMaterial({ color, flatShading: true, fog }));
+  if (!materials.has(key)) materials.set(key, surface({ color, fog }));
   return materials.get(key);
 }
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const TRUNK = new THREE.CylinderGeometry(0.7, 1, 1, 6);
-const LEAF = new THREE.IcosahedronGeometry(1, 0);
-const CLOUD = new THREE.IcosahedronGeometry(1, 1);
+// 각지지 않게(plan.md 결정 11): 크기와 자리는 그대로 두고 면만 잘게 나눈다. 사실적인 모델로 바꾸지는 않는다.
+// 휴대폰(LOW)은 조금 덜 나눈다.
+const DETAIL = LOW ? 2 : 4;
+const TRUNK = new THREE.CylinderGeometry(0.7, 1, 1, LOW ? 12 : 20);
+// 둥근 덩어리(잎, 구름): 잘게 나눈 공을 낮은 주파수로 부드럽게 울퉁불퉁하게 한다. 빛은 공처럼 매끈하게 받는다.
+function blob(detail, k, amp) {
+  const geo = new THREE.IcosahedronGeometry(1, detail);
+  const pos = geo.attributes.position, nor = geo.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).normalize();
+    const f = 1 + amp * (Math.sin(v.x * 3.1 + k) * Math.sin(v.y * 2.7 + k * 1.7) + 0.6 * Math.sin(v.z * 4.3 + v.x * 2.1 + k * 0.6));
+    nor.setXYZ(i, v.x, v.y, v.z);
+    pos.setXYZ(i, v.x * f, v.y * f * (v.y < -0.4 ? 0.85 : 1), v.z * f); // 아래쪽은 조금 평평하게
+  }
+  return geo;
+}
+// 나뭇잎 덩어리 몇 가지
+const LEAVES = [1.3, 2.6, 3.9, 5.2].map((k) => blob(DETAIL, k, 0.07));
+const PINE7 = new THREE.ConeGeometry(1, 1, LOW ? 16 : 28, 3);
+// 색을 밝게(k > 1) 또는 어둡게(k < 1)
+const tone = (color, k) => new THREE.Color(color).multiplyScalar(k).getHex();
+const CLOUD = blob(DETAIL, 6.5, 0.07);
 const CLOUD_MAT = new THREE.MeshBasicMaterial({ color: 0xfbe3c8, fog: false });
-const PINE = new THREE.ConeGeometry(1, 1, 6);
 const ROOF = new THREE.CylinderGeometry(0, 0.71, 1, 4).rotateY(Math.PI / 4);
-const BALE = new THREE.CylinderGeometry(1, 1, 1, 10);
+// 지붕 단면을 x 방향으로 늘인 모양(용마루가 x를 따라 간다). 폭·높이·깊이 1, 밑면 가운데가 원점.
+function prism(points) {
+  const geo = new THREE.ExtrudeGeometry(new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y))), { depth: 1, bevelEnabled: false });
+  return geo.translate(0, 0, -0.5).rotateY(Math.PI / 2);
+}
+const GABLE = prism([[-0.5, 0], [0.5, 0], [0, 1]]); // 맞배지붕
+const GAMBREL = prism([[-0.5, 0], [0.5, 0], [0.37, 0.58], [0, 1], [-0.37, 0.58]]); // 헛간 지붕(아래가 가파르다)
+const BALE = new THREE.CylinderGeometry(1, 1, 1, LOW ? 18 : 30);
 const DASH = new THREE.PlaneGeometry(1.5, 0.16).rotateX(-Math.PI / 2); // 간격 3.5m의 차선 점선
 // 도로에 그린 화살표. 차가 가는 방향(-x)을 가리키고, 실제처럼 가는 방향으로 길다.
 const ARROW = new THREE.ShapeGeometry(new THREE.Shape(
@@ -46,28 +74,57 @@ function add(group, geometry, color, [x, y, z], [sx, sy, sz], fog = true) {
   return mesh;
 }
 
-function tree() {
+// 해 그림자(4-4단계 화질 업그레이드). 땅에 닿는 물체는 그림자를 드리우고 받는다.
+// 평평한 것(땅, 도로 선)은 받기만 한다. cast = false면 받기만(작은 풀처럼 그림자가 의미 없는 것).
+function shade(object, cast = true) {
+  object.traverse((o) => {
+    if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
+    const flat = o.geometry.type === 'PlaneGeometry' || o.geometry.type === 'ShapeGeometry';
+    o.castShadow = cast && !flat;
+    o.receiveShadow = true;
+  });
+  return object;
+}
+
+// 둥근 나무의 잎: 가운데 큰 덩어리, 옆과 위의 작은 덩어리. 아래·뒤는 조금 어둡고 위는 조금 밝다.
+function crown(g, r, color, [cx, cy], size) {
+  const leaf = (dx, dy, dz, sx, sy, sz, k) => {
+    const m = add(g, LEAVES[Math.floor(r(0, LEAVES.length))], tone(color, k), [cx + dx * size, cy + dy * size, dz * size], [sx * size, sy * size, sz * size]);
+    m.rotation.set(r(-0.3, 0.3), r(0, 6.28), r(-0.3, 0.3));
+  };
+  leaf(0, 0, 0, 1, 0.88, 0.95, 1.06);
+  leaf(r(-0.75, -0.5), r(-0.35, -0.15), r(-0.4, -0.1), 0.62, 0.55, 0.6, 0.86);
+  leaf(r(0.5, 0.75), r(-0.3, -0.05), r(-0.2, 0.3), 0.66, 0.58, 0.62, 0.93);
+  leaf(r(-0.25, 0.25), r(0.5, 0.7), r(-0.2, 0.2), 0.6, 0.5, 0.58, 1.1);
+  if (r() < 0.6) leaf(r(-0.3, 0.3), r(-0.1, 0.2), r(0.45, 0.65), 0.5, 0.45, 0.5, 1.04);
+}
+
+function pineTree(r) {
   const g = new THREE.Group();
-  if (rand() < 0.35) {
-    const h = rand(5, 8);
-    const c = pick([0x55683f, 0x4c6145]);
-    add(g, TRUNK, 0x6a4a35, [0, 0.6, 0], [0.2, 1.2, 0.2]);
-    add(g, PINE, c, [0, h * 0.42, 0], [1.7, h * 0.6, 1.7]);
-    add(g, PINE, c, [0, h * 0.72, 0], [1.2, h * 0.5, 1.2]);
-  } else {
-    const h = rand(2, 3.4);
-    const c = pick([0x8a8f45, 0xb08a3e, 0xc9793c, 0x6f7f42]);
-    add(g, TRUNK, 0x6a4a35, [0, h / 2, 0], [0.24, h, 0.24]);
-    add(g, LEAF, c, [0, h + 0.7, 0], [1.7, 1.4, 1.6]).rotation.y = rand(0, 6);
-    add(g, LEAF, c, [0.9, h + 0.2, 0.2], [1.1, 0.9, 1.1]).rotation.y = rand(0, 6);
-  }
+  const h = r(5, 8);
+  const c = r() < 0.5 ? 0x55683f : 0x4c6145;
+  add(g, TRUNK, 0x6a4a35, [0, 0.6, 0], [0.2, 1.2, 0.2]);
+  add(g, PINE7, tone(c, 0.9), [0, h * 0.34, 0], [1.8, h * 0.5, 1.8]).rotation.y = r(0, 6);
+  add(g, PINE7, c, [0, h * 0.58, 0], [1.4, h * 0.42, 1.4]).rotation.y = r(0, 6);
+  add(g, PINE7, tone(c, 1.1), [0, h * 0.8, 0], [0.95, h * 0.34, 0.95]).rotation.y = r(0, 6);
+  return g;
+}
+
+function tree() {
+  const r = lookRand(Math.floor(rand(0, 1e6)));
+  if (r() < 0.35) return pineTree(r);
+  const g = new THREE.Group();
+  const h = r(2, 3.4);
+  const c = [0x8a8f45, 0xb08a3e, 0xc9793c, 0x6f7f42][Math.floor(r(0, 4))];
+  add(g, TRUNK, 0x6a4a35, [0, h / 2, 0], [0.24, h, 0.24]);
+  crown(g, r, c, [0, h + 0.6], 1.45);
   return g;
 }
 
 // 집 창문. 저녁이 되면 집마다 조금씩 다른 때에 불이 켜지도록 집마다 재질을 따로 둔다(journey.js).
 const windows = []; // { material, on }: on은 불이 켜지는 곡 진행률
 function glass(on) {
-  const material = new THREE.MeshLambertMaterial({ color: 0xffd98a, flatShading: true, emissive: 0xffb54a, emissiveIntensity: 0 });
+  const material = surface({ color: 0xffd98a, emissive: 0xffb54a, emissiveIntensity: 0 });
   windows.push({ material, on });
   return material;
 }
@@ -78,19 +135,63 @@ function pane(g, material, [x, y, z], [sx, sy, sz]) {
   g.add(mesh);
 }
 
+// 들판 너머의 집 세 종류(2026-12-04 사용자 의견: 집이 다 똑같이 생겨 어색하다).
+// 0: 모임지붕 단층집, 1: 맞배지붕 2층집, 2: 헛간(창문 없이 큰 문)
+const WALLS = [0xf0dfc0, 0xe6cda8, 0xd9bd9c];
+const ROOFS = [0xa8553c, 0x8c4a3a, 0x5f6f78];
 function house() {
   const g = new THREE.Group();
-  const w = rand(6, 10), h = rand(3, 4.2), d = rand(5, 7);
-  add(g, BOX, pick([0xf0dfc0, 0xe6cda8, 0xd9bd9c]), [0, h / 2, 0], [w, h, d]);
-  add(g, ROOF, pick([0xa8553c, 0x8c4a3a, 0x5f6f78]), [0, h + 1, 0], [w * 1.15, 2, d * 1.15]);
+  const type = Math.floor(rand(0, 3));
   // 난수를 더 쓰면 풍경 배치가 바뀌므로, 켜지는 때는 집 순서로 정한다.
-  const material = glass(0.7 + ((windows.length * 0.618) % 1) * 0.15);
-  for (const x of [-w * 0.25, w * 0.25]) pane(g, material, [x, h * 0.55, d / 2], [1.1, 1.1, 0.15]);
+  const on = () => 0.7 + ((windows.length * 0.618) % 1) * 0.15;
+  if (type === 0) {
+    const w = rand(6, 10), h = rand(3, 4.2), d = rand(5, 7);
+    add(g, BOX, pick(WALLS), [0, h / 2, 0], [w, h, d]);
+    add(g, ROOF, pick(ROOFS), [0, h + 1, 0], [w * 1.15, 2, d * 1.15]);
+    const material = glass(on());
+    for (const x of [-w * 0.25, w * 0.25]) pane(g, material, [x, h * 0.55, d / 2], [1.1, 1.1, 0.15]);
+  } else if (type === 1) {
+    const w = rand(5.5, 7.5), h = rand(5.6, 6.6), d = rand(5, 6.5);
+    add(g, BOX, pick(WALLS), [0, h / 2, 0], [w, h, d]);
+    add(g, GABLE, pick(ROOFS), [0, h - 0.05, 0], [w * 1.08, 2.2, d * 1.2]);
+    add(g, BOX, 0xcdb898, [0, h * 0.5, d / 2 + 0.05], [w * 1.02, 0.18, 0.1]); // 층 사이 띠
+    const material = glass(on());
+    for (const y of [h * 0.25, h * 0.72]) for (const x of [-w * 0.26, w * 0.26]) pane(g, material, [x, y, d / 2], [0.95, 1, 0.15]);
+  } else {
+    const w = rand(8, 11), h = rand(3.4, 4.2), d = rand(6, 8);
+    add(g, BOX, pick([0x9a4a3a, 0x8a5a44, 0xa0745a]), [0, h / 2, 0], [w, h, d]);
+    add(g, GAMBREL, pick([0x5a4a42, 0x6a6058, 0x7a4a3a]), [0, h - 0.05, 0], [w * 1.05, 3.2, d * 1.12]);
+    add(g, BOX, 0x5e3a2e, [0, h * 0.38, d / 2 + 0.03], [w * 0.32, h * 0.76, 0.08]); // 큰 문
+    add(g, BOX, 0xe9dcc6, [0, h * 0.38, d / 2 + 0.08], [w * 0.32, 0.1, 0.02]); // 문의 흰 가로대
+  }
   return g;
 }
 
+// 불빛 둘레의 부드러운 빛 번짐(그림 한 장을 겹친다)
+let glowTexture = null;
+function glow(position, size) {
+  if (!glowTexture) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d');
+    const grad = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255, 236, 190, 1)');
+    grad.addColorStop(0.25, 'rgba(255, 200, 120, 0.5)');
+    grad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+    x.fillStyle = grad;
+    x.fillRect(0, 0, 64, 64);
+    glowTexture = new THREE.CanvasTexture(c);
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  sprite.position.copy(position);
+  sprite.scale.setScalar(size);
+  return sprite;
+}
+
 // 우리 집: 다른 집과 같은 모양새로 조금 크게. 길 쪽(+z)에 대문과 우편함이 있다.
-export const HOME = { depth: 42, half: 9 }; // 창에서 집 앞면까지의 거리, 가리면 안 되는 반폭
+export const HOME = { depth: 42, half: 12 }; // 창에서 집 앞면까지의 거리, 가리면 안 되는 반폭(집 왼쪽의 가로등까지)
 function home() {
   const g = new THREE.Group();
   const w = 12, h = 4.8, d = 8;
@@ -100,7 +201,11 @@ function home() {
   const lit = glass(0.7);
   for (const x of [-w * 0.3, w * 0.3]) pane(g, lit, [x, h * 0.55, d / 2], [1.6, 1.3, 0.15]);
   add(g, BOX, 0x7a5038, [0, 1.1, d / 2], [1.3, 2.2, 0.15]); // 현관문
-  pane(g, lit, [0.9, 2.3, d / 2 + 0.1], [0.25, 0.25, 0.1]); // 현관 등
+  // 현관 등: 문 옆 벽에 붙은 작은 등(받침, 갓, 전구). 불빛만 크면 벽에 박힌 빛처럼 보여서 등 모양을 두었다.
+  const lampX = 1.05, lampY = 2.45, lampZ = d / 2 + 0.22;
+  add(g, BOX, 0x3f3833, [lampX, lampY, d / 2 + 0.1], [0.12, 0.3, 0.2]); // 벽 받침
+  add(g, BOX, 0x3f3833, [lampX, lampY + 0.17, lampZ], [0.26, 0.05, 0.26]); // 갓
+  pane(g, lit, [lampX, lampY, lampZ], [0.17, 0.22, 0.17]); // 전구 유리
   // 낮은 울타리와 대문
   const front = d / 2 + 4;
   for (const [a, b] of [[-w / 2 - 1, -1.4], [1.4, w / 2 + 1]]) {
@@ -114,6 +219,25 @@ function home() {
   // 우편함
   add(g, BOX, 0x6b5a4c, [2.6, 0.55, front + 0.4], [0.1, 1.1, 0.1]);
   add(g, BOX, 0xc8553c, [2.6, 1.2, front + 0.4], [0.5, 0.35, 0.35]);
+  // 도착 불빛(4-4단계 e): 대문 옆 가로등과 현관 등이 저녁이 되면 켜져 집 앞을 환하게 비춘다.
+  // 불빛의 세기는 창문 불빛과 함께 journey.js가 정한다(windows의 light, glow).
+  const px = -w / 2 - 2.2, pz = front + 1.2;
+  add(g, TRUNK, 0x5d5148, [px, 2.4, pz], [0.12, 4.8, 0.12]);
+  add(g, BOX, 0x5d5148, [px + 0.6, 4.75, pz], [1.3, 0.1, 0.1]);
+  add(g, BOX, 0x4a413a, [px + 1.2, 4.62, pz], [0.55, 0.16, 0.4]);
+  const bulb = glass(0.6);
+  bulb.color.set(0xfff0c8);
+  pane(g, bulb, [px + 1.2, 4.5, pz], [0.4, 0.08, 0.28]);
+  const street = new THREE.PointLight(0xffc27a, 0, 32, 2);
+  street.position.set(px + 1.2, 4.3, pz);
+  g.add(street);
+  // 현관 불빛은 벽에서 조금 떨어뜨려 벽에 뜨거운 점이 생기지 않게 한다.
+  const porch = new THREE.PointLight(0xffb866, 0, 14, 2);
+  porch.position.set(lampX, lampY - 0.1, d / 2 + 1.5);
+  g.add(porch);
+  windows.at(-1).light = [[street, 110], [porch, 9]];
+  windows.at(-1).glow = [[glow(street.position, 3.2), 0.85], [glow(new THREE.Vector3(lampX, lampY, lampZ + 0.15), 0.7), 0.55]];
+  for (const [sprite] of windows.at(-1).glow) g.add(sprite);
   return g;
 }
 
@@ -135,13 +259,22 @@ function pole(spacing) {
   return g;
 }
 
-// 길가에 같은 종류로 심은 가로수
-// 노트가 될 수 있는 줄의 물체는 모두 같은 모양이다. 노트는 이 모양을 그대로 써서 윤곽선을 그린다.
-function roadTree() {
+// 길가의 가로수(노트가 될 수 있다). look마다 크기, 기울기, 잎 색이 조금씩 다르다.
+// 노트는 이 모양을 그대로 써서 윤곽선을 그린다. 잎의 가운데는 고리 높이(ROWS.tree.height) 가까이에 온다.
+const ROAD_LEAF = [0x8a8f45, 0x7f8a44, 0x9a9446, 0xa8903f];
+function roadTree(look = 0) {
+  const r = lookRand(look);
   const g = new THREE.Group();
-  add(g, TRUNK, 0x6a4a35, [0, 1.2, 0], [0.22, 2.4, 0.22]);
-  add(g, LEAF, 0x8a8f45, [0, 3.3, 0], [1.4, 1.3, 1.4]).rotation.y = 0.6;
+  const h = r(2.1, 2.6);
+  const trunk = add(g, TRUNK, 0x6a4a35, [0, h / 2, 0], [0.2, h, 0.2]);
+  trunk.rotation.z = r(-0.05, 0.05);
+  crown(g, r, ROAD_LEAF[Math.floor(r(0, ROAD_LEAF.length))], [0, h + 0.75], r(1.05, 1.3));
   return g;
+}
+// 길가 뒤쪽에 섞여 자라는 나무(노트가 아닌 것만): 가끔 뾰족한 소나무
+function fieldTree(look = 0) {
+  const r = lookRand(look + 7);
+  return r() < 0.22 ? pineTree(r) : roadTree(look);
 }
 
 function delineator() {
@@ -181,11 +314,25 @@ function farHouse(look = 0) {
   const r = lookRand(look);
   const p = (list) => list[Math.floor(r(0, list.length))];
   const g = new THREE.Group();
-  const w = r(3.2, 4.6), h = r(2.1, 2.8), d = r(2.6, 3.4);
-  add(g, BOX, p([0xead3ae, 0xe6cda8, 0xd9bd9c, 0xf0dfc0]), [0, h / 2, 0], [w, h, d]);
-  add(g, ROOF, p([0xa8553c, 0x8c4a3a, 0x5f6f78, 0x9a6a4a]), [0, h + 0.62, 0], [w * 1.14, 1.25, d * 1.14]);
-  add(g, BOX, 0x6b4a3a, [w * 0.22, 0.7, d / 2 + 0.01], [0.7, 1.4, 0.02]);
-  add(g, BOX, 0xf2d7a0, [-w * 0.22, h * 0.6, d / 2 + 0.01], [0.8, 0.7, 0.02]);
+  const type = Math.floor(r(0, 3)); // house()와 같은 세 종류(작게)
+  if (type === 0) {
+    const w = r(3.2, 4.6), h = r(2.1, 2.8), d = r(2.6, 3.4);
+    add(g, BOX, p([0xead3ae, 0xe6cda8, 0xd9bd9c, 0xf0dfc0]), [0, h / 2, 0], [w, h, d]);
+    add(g, ROOF, p([0xa8553c, 0x8c4a3a, 0x5f6f78, 0x9a6a4a]), [0, h + 0.62, 0], [w * 1.14, 1.25, d * 1.14]);
+    add(g, BOX, 0x6b4a3a, [w * 0.22, 0.7, d / 2 + 0.01], [0.7, 1.4, 0.02]);
+    add(g, BOX, 0xf2d7a0, [-w * 0.22, h * 0.6, d / 2 + 0.01], [0.8, 0.7, 0.02]);
+  } else if (type === 1) {
+    const w = r(2.8, 3.5), h = r(3.2, 3.7), d = r(2.6, 3.2);
+    add(g, BOX, p([0xf0dfc0, 0xe6cda8, 0xdcc6a6]), [0, h / 2, 0], [w, h, d]);
+    add(g, GABLE, p([0xa8553c, 0x5f6f78, 0x7a5a48]), [0, h - 0.03, 0], [w * 1.1, 1.1, d * 1.2]);
+    add(g, BOX, 0x6b4a3a, [w * 0.24, 0.6, d / 2 + 0.01], [0.6, 1.2, 0.02]);
+    for (const y of [h * 0.3, h * 0.74]) add(g, BOX, 0xf2d7a0, [-w * 0.2, y, d / 2 + 0.01], [0.6, 0.55, 0.02]);
+  } else {
+    const w = r(4.2, 5.2), h = r(2.0, 2.4), d = r(3, 3.6);
+    add(g, BOX, p([0x9a4a3a, 0x8a5a44, 0xa0745a]), [0, h / 2, 0], [w, h, d]);
+    add(g, GAMBREL, p([0x5a4a42, 0x6a6058]), [0, h - 0.03, 0], [w * 1.05, 1.6, d * 1.12]);
+    add(g, BOX, 0x5e3a2e, [0, h * 0.4, d / 2 + 0.01], [w * 0.34, h * 0.8, 0.03]);
+  }
   return g;
 }
 
@@ -202,6 +349,58 @@ function lowCloud(look = 0) {
     puff.scale.set(s * 1.25, s * 0.72, s * 0.8);
     g.add(puff);
   }
+  return g;
+}
+
+// 길가 풀 한 포기: 가늘고 뾰족한 풀잎 12~21개를 살짝 기울여 모으고, 셋에 하나쯤 꽃 1~3송이.
+// 풀잎이 많아 한 덩어리(색은 꼭짓점마다)로 합쳐 그린다.
+const BLADE = new THREE.ConeGeometry(1, 1, 4, 1).translate(0, 0.5, 0).toNonIndexed(); // 밑동이 원점
+const STEM = new THREE.CylinderGeometry(0.014, 0.018, 1, 5).translate(0, 0.5, 0).toNonIndexed();
+const PETAL = new THREE.SphereGeometry(1, LOW ? 6 : 10, LOW ? 4 : 6).toNonIndexed();
+const BLADE_COLORS = [0x7d8a3c, 0x8f9644, 0x6f7d38, 0xa19c4c, 0x889a46];
+const FLOWERS = [[0xf4efe2, 0xf2c14e], [0xf2c65c, 0xe39a3a], [0xe8a0a8, 0xf6d86b], [0xb9a6d9, 0xf6d86b]]; // 꽃잎, 가운데
+const GRASS_MAT = surface({ vertexColors: true, roughness: 0.85 });
+function grassClump(r) {
+  const pos = [], nor = [], col = [];
+  const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v = new THREE.Vector3(), c = new THREE.Color();
+  const part = (geo, color, [x, y, z], [sx, sy, sz], [rx, ry, rz] = [0, 0, 0]) => {
+    m.compose(v.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+    nm.getNormalMatrix(m);
+    c.set(color);
+    const p = geo.attributes.position, n = geo.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      const a = new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m);
+      const b = new THREE.Vector3().fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
+      pos.push(a.x, a.y, a.z); nor.push(b.x, b.y, b.z); col.push(c.r, c.g, c.b);
+    }
+  };
+  const blades = Math.floor(r(12, 22)), h0 = r(0.5, 0.95);
+  const base = BLADE_COLORS[Math.floor(r(0, BLADE_COLORS.length))];
+  for (let i = 0; i < blades; i++) {
+    const h = h0 * r(0.55, 1.15), a = r(0, Math.PI * 2), tilt = r(0.08, 0.45);
+    part(BLADE, tone(base, r(0.85, 1.15)), [Math.cos(a) * r(0, 0.22), 0, Math.sin(a) * r(0, 0.14)],
+      [r(0.05, 0.085), h, r(0.018, 0.03)], [Math.sin(a) * tilt, a, Math.cos(a) * tilt]);
+  }
+  if (r() < 0.32) {
+    const [petal, center] = FLOWERS[Math.floor(r(0, FLOWERS.length))];
+    const heads = Math.floor(r(1, 4));
+    for (let j = 0; j < heads; j++) {
+      const fh = h0 * r(0.85, 1.3), fx = r(-0.2, 0.2), fz = r(-0.08, 0.08), rad = r(0.075, 0.1);
+      part(STEM, 0x6f8a3a, [fx, 0, fz], [1, fh, 1]);
+      for (let k = 0; k < 5; k++) {
+        const ang = (k / 5) * Math.PI * 2 + j;
+        part(PETAL, petal, [fx + Math.cos(ang) * rad * 0.7, fh, fz + Math.sin(ang) * rad * 0.7], [rad * 0.85, 0.02, rad * 0.85]);
+      }
+      part(PETAL, center, [fx, fh + 0.012, fz], [rad * 0.5, 0.03, rad * 0.5]);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(geo, GRASS_MAT));
   return g;
 }
 
@@ -236,9 +435,9 @@ function sign() {
 
 function cloud() {
   const g = new THREE.Group();
-  const n = Math.floor(rand(3, 6));
+  const n = Math.floor(rand(2, 5));
   for (let i = 0; i < n; i++) {
-    const s = rand(9, 16);
+    const s = rand(9, 15);
     const puff = new THREE.Mesh(CLOUD, CLOUD_MAT);
     puff.position.set((i - n / 2) * 13, rand(0, 4), rand(-4, 4));
     puff.scale.set(s * 1.3, s * 0.5, s * 0.6);
@@ -261,19 +460,79 @@ function ridge(width, steps, base, amp, color, fog) {
   return new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color, fog }));
 }
 
+// 땅의 결: 얼룩덜룩한 평평한 무늬만 입힌다(튀어나온 물체는 없다, plan.md 결정 9). 24m마다 반복.
+let groundTexture = null;
+function groundMat(color) {
+  const key = `ground/${color}`;
+  if (materials.has(key)) return materials.get(key);
+  if (!groundTexture) {
+    const r = lookRand(5);
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 500; i++) {
+      const x = r() * 512, y = r() * 512, rad = 10 + r() * 70, v = Math.floor(190 + r() * 65);
+      for (const dx of [-512, 0, 512]) for (const dy of [-512, 0, 512]) {
+        const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+        gr.addColorStop(0, `rgba(${v},${v},${v - 15},0.35)`);
+        gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
+        g.fillStyle = gr;
+        g.fillRect(x + dx - rad, y + dy - rad, rad * 2, rad * 2);
+      }
+    }
+    for (let i = 0; i < 30000; i++) {
+      const v = Math.floor(200 + r() * 55);
+      g.fillStyle = `rgba(${v},${v},${v - 20},0.45)`;
+      g.fillRect(r() * 512, r() * 512, 1, 1 + r() * 2);
+    }
+    groundTexture = new THREE.CanvasTexture(c);
+    groundTexture.wrapS = groundTexture.wrapT = THREE.RepeatWrapping;
+    groundTexture.colorSpace = THREE.SRGBColorSpace;
+    groundTexture.anisotropy = 8;
+  }
+  materials.set(key, surface({ color, map: groundTexture, roughness: color === 0x75695f ? 0.82 : 0.88 }));
+  return materials.get(key);
+}
+// 평면의 무늬 좌표를 미터 단위(24m에 한 번)로 늘린다. 좁은 선(1m 미만)은 무늬 없이 둔다.
+function grain(geo) {
+  const { width, height } = geo.parameters;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * width / 24, uv.getY(i) * height / 24);
+  return geo;
+}
+
 export function createScenery(scene) {
   scene.fog = new THREE.Fog(0xf0bd8c, 60, 750);
-  const hemi = new THREE.HemisphereLight(0xffe8cc, 0x8a6a50, 2.1);
+  const hemi = new THREE.HemisphereLight(0xffe8cc, 0x8a6a50, 1.85);
   scene.add(hemi);
-  const sunLight = new THREE.DirectionalLight(0xffc98a, 1.8);
-  sunLight.position.set(-30, 25, 20);
+  const sunLight = new THREE.DirectionalLight(0xffc98a, 2.3);
   scene.add(sunLight);
+  // 해는 들판 너머 왼쪽 낮은 곳에서 비춘다. 나무와 전봇대의 그림자가 도로 쪽(창 쪽)으로 길게 눕는다.
+  // 그림자는 창에서 보이는 가까운 들판(거리 0~60m)만 덮는다.
+  {
+    const target = new THREE.Vector3(-50, 0, -30);
+    sunLight.target.position.copy(target);
+    sunLight.position.copy(target).add(new THREE.Vector3(-35, 25, -55).normalize().multiplyScalar(200));
+    scene.add(sunLight.target);
+    sunLight.castShadow = true;
+    // 그림자 지도를 넓은 범위에 펴서 가장자리가 조금 덜 선명하게(plan.md 결정 10). 휴대폰은 더 작게.
+    // 해의 방향은 시간마다 journey.js가 바꾼다(SCENES의 dir).
+    sunLight.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048);
+    Object.assign(sunLight.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 500 });
+    sunLight.shadow.camera.updateProjectionMatrix();
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.04;
+    sunLight.shadow.radius = 3;
+  }
 
   const sun = new THREE.Mesh(
     new THREE.CircleGeometry(26, 40),
     new THREE.MeshBasicMaterial({ color: 0xffefc4, fog: false }),
   );
   sun.position.set(-110, 72, -700);
+  sun.visible = false; // 해는 하늘 셰이더가 그린다(look.js). 이 원은 해의 자리만 알려 준다.
   // 아주 먼 배경(해, 산, 구름)은 카메라와 같은 각도로 돌려 화면과 나란히 둔다.
   const backdrop = new THREE.Group();
   backdrop.rotation.y = LOOK_AHEAD;
@@ -291,8 +550,11 @@ export function createScenery(scene) {
   backdrop.add(stars);
 
   const plane = (color, zNear, zFar, y) => {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4000, zFar - zNear).rotateX(-Math.PI / 2), mat(color));
+    const wide = zFar - zNear >= 1; // 도로의 흰 선은 결 없이
+    const geo = new THREE.PlaneGeometry(4000, zFar - zNear);
+    const mesh = new THREE.Mesh((wide ? grain(geo) : geo).rotateX(-Math.PI / 2), wide ? groundMat(color) : mat(color));
     mesh.position.set(0, y, -(zNear + zFar) / 2);
+    mesh.receiveShadow = true;
     scene.add(mesh);
   };
   plane(0x9c9a52, 5, 900, -0.15);
@@ -307,7 +569,8 @@ export function createScenery(scene) {
   const rowShift = {};
   let ease = null; // { from, to, at }: 줄을 미는 중
   const SHIFT_EASE = 1.2;
-  const put = (l, object, x, y, z, width, kind = null) => {
+  const put = (l, object, x, y, z, width, kind = null, cast = true) => {
+    shade(object, cast);
     object.position.set(x, y, z);
     l.parent.add(object);
     l.items.push({ object, x, width, kind });
@@ -320,7 +583,8 @@ export function createScenery(scene) {
   };
 
   const clouds = layer('clouds', 1.2, 1200, backdrop);
-  row(clouds, 150, 2400, (x, w) => put(clouds, cloud(), x + rand(-45, 45), rand(60, 125), rand(-540, -500), w));
+  row(clouds, 240, 2400, (x, w) => put(clouds, cloud(), x + rand(-70, 70), rand(70, 125), rand(-540, -500), w));
+  for (const it of clouds.items) it.object.visible = false; // 높은 구름은 하늘 셰이더의 구름층으로 바꿨다(배치는 그대로 둔다)
 
   const far = layer('mountains', 3, 1800, backdrop);
   const mountainMats = [];
@@ -344,25 +608,28 @@ export function createScenery(scene) {
   const fieldColors = [0xb7a552, 0xc9ab58, 0x9d9c50, 0xd0b266, 0xa8a050];
   row(mid, 40, 880, (x, w) => {
     for (const [a, b] of [[20, 50], [50, 95], [95, 166]]) {
-      const strip = new THREE.Mesh(new THREE.PlaneGeometry(40, b - a).rotateX(-Math.PI / 2), mat(pick(fieldColors)));
+      const strip = new THREE.Mesh(grain(new THREE.PlaneGeometry(40, b - a)).rotateX(-Math.PI / 2), groundMat(pick(fieldColors)));
       put(mid, strip, x, -0.1, -(a + b) / 2, w);
     }
   });
-  row(mid, 32, 880, (x, w) => put(mid, house(), x + rand(-10, 10), 0, rand(-120, -55), w));
+  // 들판 너머의 집은 마을 구간에서만, 그것도 절반만 보인다(SECTIONS, update의 village). 멀리 있어 1분 가까이 보이기 때문이다.
+  // 화면 밖 왼쪽에서 다시 나올 때마다 정하므로 보이는 중에 갑자기 사라지지 않는다.
+  row(mid, 32, 880, (x, w) => {
+    put(mid, house(), x + rand(-10, 10), 0, rand(-120, -55), w);
+    mid.items.at(-1).village = mid.items.length;
+  });
   row(mid, 16, 880, (x, w) => put(mid, tree(), x + rand(-7, 7), 0, rand(-125, -50), w));
 
   const near = layer('trees', DRIVE, 30);
   row(near, WIRE.spacing, 264, (x, w) => put(near, pole(WIRE.spacing), x, 0, -WIRE.depth - 0.8, w));
-  row(near, 13, 234, (x, w) => put(near, tree(), x + rand(-5, 5), 0, rand(-34, -21), w));
 
-  // 길의 것(표지병, 차선, 반사봉, 가로수)은 실제 도로처럼 정확히 같은 간격으로 놓는다(아래 roadside).
-  // 들판과 하늘의 것(구름, 집, 건초더미)은 아래 free에서 불규칙하게 놓는다.
+  // 길의 것(표지병, 차선, 반사봉)은 실제 도로처럼 정확히 같은 간격으로 놓는다(아래 roadside).
+  // 가로수와 들판·하늘의 것(구름, 집, 건초더미)은 아래 free에서 불규칙하게 놓는다.
 
   const signs = layer('signs', DRIVE, 10);
   row(signs, 150, 300, (x, w) => put(signs, sign(), x + 75, 0, -ROAD.far - 0.7, w));
 
   const side = layer('roadside', DRIVE, 10);
-  row(side, ROWS.tree.spacing, 120, (x, w) => put(side, roadTree(), x, 0, -ROWS.tree.depth, w, 'tree'));
   // 도로의 차선과, 가까운 차선에 드물게 그려진 화살표(모두 차가 가는 방향)
   row(side, ROWS.dash.spacing, 120, (x, w) => put(side, dashMark(), x, 0, -ROWS.dash.depth, w, 'dash'));
   row(side, ROWS.stud.spacing, 120, (x, w) => put(side, stud(), x, 0, -ROWS.stud.depth, w, 'stud'));
@@ -376,12 +643,11 @@ export function createScenery(scene) {
     put(side, railPiece(), x, 0, -RAIL.depth, w);
   });
   row(side, ROWS.post.spacing, 120, (x, w) => put(side, delineator(), x, 0, -ROWS.post.depth, w, 'post'));
-  row(side, 0.5, 120, (x, w) => {
-    const g = new THREE.Group();
-    const h = rand(0.2, 0.5);
-    add(g, PINE, pick([0x7f8a44, 0x95924a, 0xa99a4e]), [0, h / 2, 0], [0.22, h, 0.22]);
-    if (rand() < 0.3) add(g, LEAF, pick([0xf4d6c0, 0xe58f6b, 0xf2c65c]), [0, h, 0], [0.09, 0.09, 0.09]);
-    put(side, g, x + rand(-0.2, 0.2), 0, rand(-ROAD.far - 6.5, -ROAD.far - 0.9), w);
+  // 길가 풀숲(plan.md 결정 12): 삐죽삐죽한 풀잎 포기와 가끔 꽃. 꽉 채우지 않고 자리의 반 넘게 비워 둔다.
+  row(side, 0.8, 120, (x, w) => {
+    if (rand() < 0.58) return;
+    const clump = grassClump(lookRand(Math.floor(rand(0, 1e6))));
+    put(side, clump, x + rand(-0.3, 0.3), 0, rand(-ROAD.far - 6.5, -ROAD.far - 0.9), w, null, false);
   });
 
   // 우리 집. 차가 멈추는 풍경 시각(stopAt)에 창 가운데(시선 방향)에 오도록 땅 위의 물체와 같은 속도로 움직인다.
@@ -427,10 +693,30 @@ export function createScenery(scene) {
   const FREE_RIGHT = 30; // 이보다 오른쪽은 지나간 곳
   const FREE = {
     // size: 한 무리의 수, inner: 무리 안의 간격, outer: 무리 사이의 간격, y·z: 노트가 아닌 것의 높이·거리 흔들림
-    cloud: { make: lowCloud, size: [1, 2], inner: [9, 14], outer: [24, 80], y: [-4, 5], z: [-14, 12], clear: 10 },
-    house: { make: farHouse, size: [1, 5], inner: [5.5, 10], outer: [28, 120], y: [0, 0], z: [-7, 9], clear: 6.5 },
+    // 낮은 구름은 노트 말고는 드물게(구름이 너무 많아 어색하다는 사용자 의견, 4-4단계)
+    cloud: { make: lowCloud, size: [1, 1], inner: [9, 14], outer: [110, 260], y: [-2, 6], z: [-14, 12], clear: 10 },
+    house: { make: farHouse, size: [1, 3], inner: [5.5, 10], outer: [28, 120], y: [0, 0], z: [-7, 9], clear: 6.5 },
     bale: { make: bale, size: [1, 4], inner: [2.4, 5], outer: [8, 45], y: [0, 0], z: [-4, 5], clear: 2.6 },
+    // 가로수: 몇 그루씩 모여 있다가 한동안 없다. 노트가 아닌 것은 뒤쪽(최대 14m 더 먼 곳)에도 자란다(z는 +가 창 쪽).
+    tree: { make: roadTree, filler: fieldTree, size: [1, 6], inner: [2.2, 5.5], outer: [5, 40], y: [0, 0], z: [-14, 1.5], clear: 2.6 },
   };
+  // 구간마다 조금 다른 풍경(4-4단계 c): 같은 시골길에서 물체의 많고 적음만 바꾼다(풍경이 너무 많이 바뀌지 않게).
+  // from: 곡 시각(초). 수는 그 종류가 얼마나 자주 나오는지(1 = 보통). 쉬는 구간(82~91초)은 트인 들판.
+  const SECTIONS = [
+    // 집은 마을에서 주로 보이고 다른 구간에서는 드물게(2026-12-04 사용자 의견: 게임 내내 집을 보여 줄 필요는 없다).
+    { from: -Infinity, name: '들판', tree: 0.8, house: 0.3, bale: 1.6 },
+    { from: 30, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6 },
+    { from: 56, name: '마을', tree: 0.9, house: 2.2, bale: 0.5 },
+    { from: 82, name: '들판', tree: 0.6, house: 0.3, bale: 1.6 },
+    { from: 104, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6 },
+    { from: 124, name: '마을', tree: 0.9, house: 2.2, bale: 0.5 },
+  ];
+  let zero = null; // 곡 시각 0에 풍경이 앞서 달린 거리(notes.js의 phase). 곡이 정해지기 전에는 첫 구간.
+  // base 자리의 물체(깊이 depth)가 창 가운데를 지나는 곡 시각의 구간
+  function sectionAt(base, depth) {
+    const s = zero === null ? -1 : (-depth * Math.tan(LOOK_AHEAD) - base - zero) / DRIVE;
+    return SECTIONS.findLast((c) => s >= c.from);
+  }
   const free = {};
   let now = 0; // 마지막 update의 풍경 시각
   for (const [kind, f] of Object.entries(FREE)) {
@@ -443,12 +729,13 @@ export function createScenery(scene) {
       return fr.r(...fr.inner);
     }
     fr.left = Math.floor(fr.r(fr.size[0], fr.size[1] + 1)) - 1;
-    return fr.r(...fr.outer);
+    return fr.r(...fr.outer) / (sectionAt(fr.frontier, ROWS[fr.kind].depth)[fr.kind] ?? 1);
   }
   function addFree(fr, base, look, note) {
-    const object = fr.make(look);
+    const object = (note ? fr.make : fr.filler ?? fr.make)(look);
     const y = note ? 0 : fr.r(...fr.y), z = -ROWS[fr.kind].depth + (note ? 0 : fr.r(...fr.z));
     object.position.set(base + DRIVE * now, y, z);
+    shade(object);
     scene.add(object);
     const it = { object, base, note, kind: fr.kind };
     fr.items.push(it);
@@ -467,7 +754,13 @@ export function createScenery(scene) {
 
   // notes.js가 노트 자리를 정할 때마다 부른다. list: { kind: [{ base, look }] }
   // 이미 보이는 곳(FREE_LEFT보다 오른쪽)의 물체는 그대로 두고, 아직 안 보인 왼쪽만 새로 만든다.
-  function setFree(list) {
+  function setFree(list, phase = null) {
+    zero = phase;
+    // 곡이 정해지면 아직 화면 밖 왼쪽에 있는 들판 너머의 집은 구간을 다시 본다(보이는 집은 그대로).
+    // 창 왼쪽 끝은 시선에서 약 78°(42° + 시야 반폭 36°)이므로 x < -5 × 깊이면 안 보인다.
+    for (const it of layers.hills.items) {
+      if (it.village !== undefined && it.object.position.x < 5 * it.object.position.z - 20) it.round = undefined;
+    }
     const cut = FREE_LEFT - DRIVE * now;
     for (const [kind, fr] of Object.entries(free)) {
       const notes = (list[kind] ?? []).slice().sort((a, b) => b.base - a.base);
@@ -523,7 +816,20 @@ export function createScenery(scene) {
         // 오른쪽 화면 밖으로 나간 물체는 왼쪽 화면 밖에서 다시 나온다.
         const moved = baseX(it) + speed * time - right;
         it.object.position.x = (((moved % it.width) + it.width) % it.width) + right - it.width;
-        if (it.hideLap !== undefined) it.object.visible = it.hideLap === null || lap(it, speed, right, time) !== it.hideLap;
+        if (it.village !== undefined) {
+          // 들판 너머의 집: 한 바퀴 돌아 다시 나올 때마다 그 집이 창 가운데를 지날 때의 구간으로 보일지 정한다.
+          const round = Math.floor(moved / it.width);
+          if (round !== it.round) {
+            it.round = round;
+            const sec = sectionAt(it.object.position.x - DRIVE * time, -it.object.position.z);
+            const h = Math.sin(round * 12.9898 + it.village * 78.233) * 43758.5453;
+            it.shown = sec.house >= 2 && h - Math.floor(h) < 0.5; // 멀어서 오래 보이므로 마을에서도 절반만
+          }
+        }
+        if (it.hideLap !== undefined || it.village !== undefined) {
+          it.object.visible = (it.village === undefined || it.shown)
+            && (it.hideLap === undefined || it.hideLap === null || lap(it, speed, right, time) !== it.hideLap);
+        }
       }
     }
     if (stopAt !== null) homeObject.position.x = homeX + DRIVE * (time - stopAt);

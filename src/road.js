@@ -22,10 +22,11 @@ export const ROWS = {
   wireLow: { name: '전선', family: 'wire', depth: WIRE.low.depth, rank: 0.5, ring: 0.55, hold: true },
   // 들판과 하늘의 것(free): 같은 간격으로 늘어서지 않는다. 노트인 물체는 그 노트 자리에만 있고,
   // 나머지는 scenery.js가 불규칙하게 채운다(개선 목록 29번). half: 같은 줄의 다른 노트와 떨어져야 하는 반폭(m).
-  cloud: { name: '낮은 구름', depth: 60, height: 15, rank: 0, ring: 2.6, free: true, half: 5, share: 0.12 },
-  house: { name: '멀리 있는 집', depth: 45, height: 1.9, rank: 1, ring: 2.0, free: true, half: 3.5, share: 0.12 },
+  cloud: { name: '낮은 구름', depth: 60, height: 15, rank: 0, ring: 2.6, free: true, half: 5, share: 0.06 }, // 구름이 너무 많지 않게 몫을 줄였다
+  house: { name: '멀리 있는 집', depth: 45, height: 1.9, rank: 1, ring: 2.0, free: true, half: 3.5, share: 0.06 }, // 집이 게임 내내 보이지 않게 몫을 줄였다(2026-12-04)
   bale: { name: '건초더미', depth: 25, height: 0.7, rank: 1.5, ring: 1.0, free: true, half: 1.4, share: 0.14 },
-  tree: { name: '가로수', depth: 17, height: 2.9, spacing: 7, rank: 2, ring: 1.0 },
+  // 가로수도 같은 간격으로 늘어서면 음악에 맞춘 것처럼 보여서 들판의 것처럼 불규칙하게 둔다(4-4단계).
+  tree: { name: '가로수', depth: 17, height: 2.9, rank: 2, ring: 1.0, free: true, half: 1.6 },
   post: { name: '반사봉', depth: 12.4, height: 0.4, spacing: 7, rank: 3, ring: 0.5 },
   rail: { name: '가드레일', depth: RAIL.depth, height: RAIL.height, rank: 3, ring: 0.55, hold: true },
   dash: { name: '차선 점선', depth: ROAD.lines[1], height: 0.01, spacing: 3.5, rank: 4, ring: 0.6 },
@@ -41,5 +42,5 @@ export const LINE = 0.58;
 // 반 박의 몇 번째마다 그 줄의 물체 하나가 정확히 판정선을 지난다(줄마다 다른 박에 지나도록 RESIDUE로 어긋나게 둔다).
 // 지금 곡은 120 BPM이라 반 박 0.25초 × 차 속도 7 = 1.75m. 빠르기가 다른 곡은 6단계에서 차 속도를 곡에 맞춘다.
 export const BEAT_STEP = 1.75;
-export const RESIDUE = { stud: 0, dash: 0, post: 2, tree: 0 }; // 몇 번째 반 박에 판정선을 지나는지(간격/1.75로 나눈 나머지). 채보의 누르는 노트는 거의 정박(짝수 반 박)이라 짝수로 둔다.
+export const RESIDUE = { stud: 0, dash: 0, post: 2 }; // 몇 번째 반 박에 판정선을 지나는지(간격/1.75로 나눈 나머지). 채보의 누르는 노트는 거의 정박(짝수 반 박)이라 짝수로 둔다.
 // 끄는 노트의 점은 판정선 위에 멈춰 있고, 빛나는 전선·가드레일 구간이 그 밑을 지나간다(점의 빠르기 = 차 속도).

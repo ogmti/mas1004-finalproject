@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SKY_KEYS } from './look.js';
 
 // 한 곡 동안의 여행: 출발할 때 곡 정보와 카운트다운, 오후에서 밤까지 바뀌는 하늘, 집 앞에 멈추는 도착.
 // 모두 곡의 시각(초)만 따르므로 일시정지하면 함께 멈춘다. 노트와 판정에는 손대지 않는다.
@@ -13,26 +14,54 @@ const LAST_LINE = 2.4; // 마지막 대사를 읽을 시간. 그 뒤 결과가 �
 const LINE_IN = [4.5, 6]; // 판정선이 나타나는 곡 시각(카운트다운 전에)
 
 // 곡 진행률 p에 따른 장면(결정 M: 완전한 밤까지). 사이는 부드럽게 섞는다.
-// mountains: 먼 산, 가까운 산, 들판 너머 언덕 / car: 차 안 밝기 / stars: 별 밝기
+// sky: 사진 뒤에 까는 하늘 그라데이션(photos.js) / hemiSky·hemiGround: 하늘빛 색 / sunY: 해의 높이
+// mountains: 먼 산, 가까운 산, 들판 너머 언덕 / car: 차 안 밝기 / stars: 별 밝기 / 하늘과 빛의 나머지는 아래 LOOKS
 const SCENES = [
-  { p: 0, name: '늦은 오후', sky: ['#7fa3b5', '#c9c3b0', '#f3cfa0', '#f2b583', '#f2b583'], fog: '#f0bd8c',
-    hemiSky: '#ffe8cc', hemiGround: '#8a6a50', hemi: 2.1, sunColor: '#ffc98a', sunLight: 1.8, sunY: 72, disc: '#ffefc4',
+  { p: 0, name: '늦은 오후', sky: ['#7fa3b5', '#c9c3b0', '#f3cfa0', '#f2b583', '#f2b583'],
+    hemiSky: '#ffe8cc', hemiGround: '#8a6a50', sunY: 72,
     cloud: '#fbe3c8', mountains: ['#b58f86', '#a08468', '#9a8a4c'], car: 1, stars: 0 },
-  { p: 0.45, name: '노을', sky: ['#6d86a8', '#c9a294', '#f2a679', '#ec9263', '#ec9263'], fog: '#eda274',
-    hemiSky: '#ffd2a6', hemiGround: '#7d5a48', hemi: 1.85, sunColor: '#ff9e5e', sunLight: 1.55, sunY: 30, disc: '#ffc77a',
+  { p: 0.45, name: '노을', sky: ['#6d86a8', '#c9a294', '#f2a679', '#ec9263', '#ec9263'],
+    hemiSky: '#ffd2a6', hemiGround: '#7d5a48', sunY: 30,
     cloud: '#f5c2a0', mountains: ['#a87a7c', '#93705e', '#8a7c48'], car: 0.95, stars: 0 },
-  { p: 0.8, name: '해 질 녘', sky: ['#47507e', '#7e6a92', '#cf8484', '#c47a74', '#c47a74'], fog: '#a97a80',
-    hemiSky: '#c49cb4', hemiGround: '#54404a', hemi: 1.2, sunColor: '#ff7d5c', sunLight: 0.45, sunY: -30, disc: '#ff9566',
+  { p: 0.8, name: '해 질 녘', sky: ['#47507e', '#7e6a92', '#cf8484', '#c47a74', '#c47a74'],
+    hemiSky: '#c49cb4', hemiGround: '#54404a', sunY: -30,
     cloud: '#c597a4', mountains: ['#6c5470', '#5c4a5c', '#5d5646'], car: 0.8, stars: 0 },
-  { p: 0.92, name: '저녁', sky: ['#222d4e', '#3d406a', '#655a80', '#544a64', '#544a64'], fog: '#544a64',
-    hemiSky: '#8a8cb8', hemiGround: '#363040', hemi: 0.9, sunColor: '#8f86b8', sunLight: 0.2, sunY: -40, disc: '#ff9566',
+  { p: 0.92, name: '저녁', sky: ['#222d4e', '#3d406a', '#655a80', '#544a64', '#544a64'],
+    hemiSky: '#8a8cb8', hemiGround: '#363040', sunY: -40,
     cloud: '#6c6888', mountains: ['#3c3654', '#332e44', '#3a3a36'], car: 0.65, stars: 0.55 },
-  { p: 1, name: '밤', sky: ['#0c1228', '#151c3a', '#232a4a', '#202336', '#202336'], fog: '#202336',
-    hemiSky: '#5c6c9c', hemiGround: '#1c1a24', hemi: 0.8, sunColor: '#8494c8', sunLight: 0.3, sunY: -40, disc: '#ff9566',
+  { p: 1, name: '밤', sky: ['#0c1228', '#151c3a', '#232a4a', '#202336', '#202336'],
+    hemiSky: '#5c6c9c', hemiGround: '#1c1a24', sunY: -40,
     cloud: '#323852', mountains: ['#1a1e32', '#161828', '#1f211e'], car: 0.55, stars: 1 },
 ].map((s) => ({ ...s, sky: s.sky.map((c) => new THREE.Color(c)), mountains: s.mountains.map((c) => new THREE.Color(c)),
-  ...Object.fromEntries(['fog', 'hemiSky', 'hemiGround', 'sunColor', 'disc', 'cloud'].map((k) => [k, new THREE.Color(s[k])])) }));
+  ...Object.fromEntries(['hemiSky', 'hemiGround', 'cloud'].map((k) => [k, new THREE.Color(s[k])])) }));
 const SKY_STOPS = [0, 24, 42, 54, 100];
+
+// 사실적인 하늘과 빛(look.js, plan.md 결정 9~12). SCENES와 같은 p에 하나씩, 사이는 부드럽게 섞는다.
+// sky: 하늘 셰이더의 색(천정, 지평선, 해 둘레 빛, 해, 땅, 구름 밝은 쪽·그늘), cov: 구름 양, k: 하늘 밝기
+// env: 하늘이 물체를 비추는 정도, hemi·sun: 빛 세기, sunColor: 햇빛 색, dir: 햇빛이 오는 방향
+// fogK: 안개 색(지평선 색에 곱함), fogNear·fogFar: 안개 거리
+// 다듬기: exposure 밝기, th 빛 번짐이 시작되는 밝기, bloom 빛 번짐, rayK 빛줄기, sat 채도, aoK 맞닿은 곳 그늘, vig 가장자리 어둡게
+// 밤에는 효과를 줄이고(빛줄기 없음, 그늘·가장자리 약하게) 전체를 조금 밝게 한다(결정 10).
+const LOOKS = [
+  { sky: { zen: '#3d6db0', hor: '#f3c08e', glow: '#ffbf7a', sunCol: '#fff1d0', ground: '#b99a74', cLit: '#fff0dc', cShade: '#a08c96' }, cov: 0.42, k: 0.9,
+    env: 0.55, hemi: 0.3, sun: 3.4, sunColor: '#ffd3a0', dir: [-60, 26, -30], fogK: 0.9, fogNear: 70, fogFar: 1000,
+    exposure: 0.95, th: 1.2, bloom: 0.2, rayK: 0.45, sat: 1.15, aoK: 0.8, vig: 0.25 },
+  { sky: { zen: '#334f8a', hor: '#f59a5e', glow: '#ff8c4a', sunCol: '#ffd9a8', ground: '#a8735a', cLit: '#ffc49a', cShade: '#7d5f78' }, cov: 0.4, k: 0.95,
+    env: 0.5, hemi: 0.25, sun: 3.0, sunColor: '#ff9e5e', dir: [-65, 22, -32], fogK: 0.85, fogNear: 60, fogFar: 800,
+    exposure: 0.95, th: 1.1, bloom: 0.25, rayK: 0.6, sat: 1.15, aoK: 0.8, vig: 0.25 },
+  { sky: { zen: '#2a3566', hor: '#c97a72', glow: '#d8705a', sunCol: '#ff9a70', ground: '#6a4e52', cLit: '#c48a90', cShade: '#4c3c58' }, cov: 0.45, k: 1,
+    env: 0.65, hemi: 0.35, sun: 1.0, sunColor: '#ff7d5c', dir: [-70, 18, -35], fogK: 0.9, fogNear: 50, fogFar: 750,
+    exposure: 1.2, th: 1.2, bloom: 0.3, rayK: 0.3, sat: 1.1, aoK: 0.7, vig: 0.22 },
+  { sky: { zen: '#121c40', hor: '#4a4470', glow: '#5a4a78', sunCol: '#000000', ground: '#2a2638', cLit: '#5a5878', cShade: '#22243c' }, cov: 0.5, k: 1,
+    env: 0.85, hemi: 0.42, sun: 0.55, sunColor: '#9fa8e0', dir: [30, 40, -20], fogK: 1, fogNear: 45, fogFar: 720,
+    exposure: 1.45, th: 1.3, bloom: 0.3, rayK: 0, sat: 1.0, aoK: 0.65, vig: 0.2 },
+  { sky: { zen: '#0d1838', hor: '#3a3a62', glow: '#4a4670', sunCol: '#000000', ground: '#24243a', cLit: '#4c4d70', cShade: '#1c1f36' }, cov: 0.5, k: 1,
+    env: 0.9, hemi: 0.45, sun: 0.7, sunColor: '#9fb2ea', dir: [30, 40, -20], fogK: 1, fogNear: 40, fogFar: 700,
+    exposure: 1.6, th: 1.4, bloom: 0.3, rayK: 0, sat: 1.0, aoK: 0.6, vig: 0.18 },
+].map((l) => ({ ...l, sky: Object.fromEntries(SKY_KEYS.map((k) => [k, new THREE.Color(l.sky[k])])), sunColor: new THREE.Color(l.sunColor) }));
+SCENES.forEach((s, i) => { s.look = LOOKS[i]; });
+const LOOK_NUMS = ['cov', 'k', 'env', 'hemi', 'sun', 'fogK', 'fogNear', 'fogFar', 'exposure', 'th', 'bloom', 'rayK', 'sat', 'aoK', 'vig'];
+const MOUNTAIN_HAZE = [0.45, 0.3, 0.12]; // 먼 산일수록 지평선 색에 더 묻힌다
 
 const smooth = (u) => u * u * (3 - 2 * u);
 const clamp01 = (x) => Math.min(Math.max(x, 0), 1);
@@ -44,9 +73,52 @@ export function parseSource(text) {
   return { title: get('곡'), artist: get('만든 사람') };
 }
 
-export function createJourney({ scenery, song, notes, chart, source, feedback, elements }) {
-  const { sky, car, card, count, line } = elements;
+// 풍경의 하늘과 빛을 진행률 p(0~1)에 맞춘다(곡을 불러오기 전에도 쓴다). 섞은 두 장면과 비율을 돌려준다.
+export function createDaylight(scenery, look) {
   const { fog, hemi, sunLight, sun, stars, clouds, mountains, windows } = scenery.sky;
+  const mixed = { sky: Object.fromEntries(SKY_KEYS.map((k) => [k, new THREE.Color()])) };
+  const sunAt = new THREE.Vector3(), dir = new THREE.Vector3(), haze = new THREE.Color();
+  return (p) => {
+    let k = 0;
+    while (k < SCENES.length - 2 && p > SCENES[k + 1].p) k++;
+    const a = SCENES[k], b = SCENES[k + 1];
+    const u = smooth(clamp01((p - a.p) / (b.p - a.p)));
+    const num = (key) => a[key] + (b[key] - a[key]) * u;
+    const col = (key, target) => target.lerpColors(a[key], b[key], u);
+    const A = a.look, B = b.look;
+    for (const key of SKY_KEYS) mixed.sky[key].lerpColors(A.sky[key], B.sky[key], u);
+    for (const key of LOOK_NUMS) mixed[key] = A[key] + (B[key] - A[key]) * u;
+    col('hemiSky', hemi.color);
+    col('hemiGround', hemi.groundColor);
+    hemi.intensity = mixed.hemi;
+    sunLight.color.lerpColors(A.sunColor, B.sunColor, u);
+    sunLight.intensity = mixed.sun;
+    dir.set(...A.dir.map((x, i) => x + (B.dir[i] - x) * u)).normalize();
+    sunLight.position.copy(sunLight.target.position).addScaledVector(dir, 250);
+    fog.color.copy(mixed.sky.hor).multiplyScalar(mixed.fogK);
+    fog.near = mixed.fogNear;
+    fog.far = mixed.fogFar;
+    sun.position.y = num('sunY');
+    sun.updateWorldMatrix(true, false);
+    look.aimSun(sun.getWorldPosition(sunAt));
+    look.set(mixed, p);
+    col('cloud', clouds.color);
+    haze.copy(mixed.sky.hor).multiplyScalar(0.85);
+    mountains.forEach((m, i) => m.color.lerpColors(a.mountains[i], b.mountains[i], u).lerp(haze, MOUNTAIN_HAZE[i] ?? 0.2));
+    stars.material.opacity = num('stars');
+    stars.visible = stars.material.opacity > 0.01;
+    for (const w of windows) {
+      const on = smooth(clamp01((p - w.on) / 0.05));
+      w.material.emissiveIntensity = on;
+      for (const [light, max] of w.light ?? []) light.intensity = on * max;
+      for (const [sprite, max] of w.glow ?? []) sprite.material.opacity = on * max;
+    }
+    return { a, b, u };
+  };
+}
+
+export function createJourney({ scenery, song, notes, chart, source, feedback, elements, look }) {
+  const { sky, car, card, count, line } = elements;
   const duration = song.buffer.duration;
   // 마지막 판정이 끝나는 곡 시각(초). 이때부터 차가 속도를 줄인다.
   const arrive = Math.max(...notes.playable.map((p) => notes.endOf(p))) / 1000 + LAST_JUDGE;
@@ -95,33 +167,14 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
     return osc;
   }
 
-  // p(0~1)에 맞춰 하늘과 빛을 바꾼다.
+  // p(0~1)에 맞춰 하늘과 빛, 차 안 밝기를 바꾼다.
+  const paint = createDaylight(scenery, look);
   const mix = new THREE.Color();
   function daylight(p) {
-    let k = 0;
-    while (k < SCENES.length - 2 && p > SCENES[k + 1].p) k++;
-    const a = SCENES[k], b = SCENES[k + 1];
-    const u = smooth(clamp01((p - a.p) / (b.p - a.p)));
-    const num = (key) => a[key] + (b[key] - a[key]) * u;
-    const col = (key, target) => target.lerpColors(a[key], b[key], u);
-
+    const { a, b, u } = paint(p);
     const css = `linear-gradient(${a.sky.map((c, i) => `#${mix.lerpColors(c, b.sky[i], u).getHexString()} ${SKY_STOPS[i]}%`).join(', ')})`;
     if (css !== shownSky) sky.style.background = shownSky = css;
-    col('fog', fog.color);
-    col('hemiSky', hemi.color);
-    col('hemiGround', hemi.groundColor);
-    hemi.intensity = num('hemi');
-    col('sunColor', sunLight.color);
-    sunLight.intensity = num('sunLight');
-    sun.position.y = num('sunY');
-    col('disc', sun.material.color);
-    sun.visible = sun.position.y > -30;
-    col('cloud', clouds.color);
-    mountains.forEach((m, i) => m.color.lerpColors(a.mountains[i], b.mountains[i], u));
-    stars.material.opacity = num('stars');
-    stars.visible = stars.material.opacity > 0.01;
-    for (const w of windows) w.material.emissiveIntensity = smooth(clamp01((p - w.on) / 0.05));
-    car.style.filter = `brightness(${num('car').toFixed(3)})`;
+    car.style.filter = `brightness(${(a.car + (b.car - a.car) * u).toFixed(3)})`;
     return a.p === 0 && u === 0 ? a.name : u < 0.5 ? a.name : b.name;
   }
 

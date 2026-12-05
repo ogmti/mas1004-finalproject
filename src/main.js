@@ -7,7 +7,9 @@ import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createJudge } from './judge.js';
 import { closingLine, createFeedback } from './feedback.js';
-import { createJourney, parseSource } from './journey.js';
+import { createDaylight, createJourney, parseSource } from './journey.js';
+import { createLook } from './look.js';
+import { LOW } from './quality.js';
 import { createRest } from './rest.js';
 import { createPhotos, MAX as MAX_PHOTOS } from './photos.js';
 
@@ -31,7 +33,12 @@ const elements = {
 };
 elements.line.style.left = `${LINE * 100}%`; // 판정선(창에 비친 세로선)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// 해상도: 화면 배율대로 그리되(최대 2), 배율 1인 화면도 1.5배로 그려 줄여서 가장자리를 매끈하게 한다(4-4단계).
+// 휴대폰(LOW)은 1.5배까지만 그린다.
+renderer.setPixelRatio(LOW ? Math.min(devicePixelRatio, 1.5) : Math.min(Math.max(devicePixelRatio, 1.5), 2));
+// 해 그림자(부드러운 가장자리). 그림자 지도는 scenery.js에서 정한다.
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
 
 const FOV = 40;
@@ -41,6 +48,9 @@ const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 1500);
 camera.position.set(0, 2.2, 0);
 camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에서 42% 높이에 온다.
 const scenery = createScenery(scene);
+// 사실적인 하늘과 빛, 다듬기(look.js). 곡을 불러오기 전에도 늦은 오후의 하늘로 그린다.
+const look = createLook(renderer, scene, camera, { low: LOW });
+createDaylight(scenery, look)(0);
 
 let song = null;
 let notes = null;
@@ -228,12 +238,7 @@ renderer.setAnimationLoop((now) => {
     parked = true;
     showResult();
   }
-  renderer.clear();
-  renderer.render(scene, camera);
-  if (notes) {
-    renderer.clearDepth();
-    renderer.render(notes.overlay, camera);
-  }
+  look.render(notes?.overlay);
   // 사진은 풍경을 그린 바로 뒤에 찍어야 캔버스가 비어 있지 않다.
   photos?.grab(photoRect, renderer.getPixelRatio());
   if (debug && notes) {
@@ -247,7 +252,7 @@ if (debug) {
   info.hidden = false;
   // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
   window.longWay = {
-    THREE, scene, camera, renderer, scenery, drawCar, loadChart, summarizeChart,
+    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart,
     get song() { return song; },
     get notes() { return notes; },
     get judge() { return judge; },
@@ -354,7 +359,7 @@ async function load() {
   const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename));
   notes = createNotes(chart, scene, camera, rings, {
     onShift: (shift) => scenery.setRowShift(shift),
-    onPlace: (list) => scenery.setFree(list),
+    onPlace: (list, phase) => scenery.setFree(list, phase),
   });
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
@@ -371,11 +376,17 @@ async function load() {
       const c = notes.ringAt(i, t);
       feedback.label('early', c.x, c.y - c.r - 10 < 40 ? c.y + c.r + 30 : c.y - c.r - 10, t);
     },
+    // 누른 순간 그 노트의 고리 가운데에 손가락 끝 자국(키보드로 쳐도 노트 자리에 남는다)
+    hit: (i, t) => {
+      const c = notes.ringAt(i, t);
+      feedback.tap(c.x, c.y, t);
+    },
     stray: (x, y, t) => feedback.stray(x, y, t),
   });
   const sourceRes = await fetch(folder + 'source.txt').catch(() => null);
   const source = parseSource(sourceRes?.ok ? await sourceRes.text() : '');
-  journey = createJourney({ scenery, song, notes, chart, source, feedback, elements });
+  journey = createJourney({ scenery, song, notes, chart, source, feedback, elements, look });
+  journey.force(null); // 늦은 오후의 하늘
   photos = createPhotos({ view: canvas, sky: elements.sky, flash: document.getElementById('flash'), ctx: song.ctx });
   rest = createRest({
     els: {

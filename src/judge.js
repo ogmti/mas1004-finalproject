@@ -8,7 +8,8 @@ export const WINDOW = { good: GOOD, ok: 160 }; // 판정 시각 ± ms
 export const EARLY = 450; // 다음 노트가 이만큼(ms) 안에 있는데 너무 일찍 누르면 "일러요"
 export const RATIO = { good: 0.8, ok: 0.5 }; // 끄는 노트: 누르고 있던 시간의 비율
 
-// notes: notes.js, on: { result(i, result, t), early(i, t), stray(x, y, t) }
+// notes: notes.js, on: { result(i, result, t), early(i, t), hit(i, t), stray(x, y, t) }
+// hit: 노트를 누른 순간(끄는 노트도 시작할 때). 손가락 끝 자국을 그 노트 자리에 남긴다.
 export function createJudge(notes, on) {
   let status = []; // 노트 번호 → 'pending' | 'holding' | 'done'
   let results = []; // 노트 번호 → 'good' | 'ok' | 'miss'
@@ -94,6 +95,7 @@ export function createJudge(notes, on) {
       if (found < 0 && soon >= 0) on.early?.(soon, t);
       if (found >= 0) {
         const p = notes.placed[found];
+        on.hit?.(found, t);
         if (p.hold) {
           status[found] = 'holding';
           holds.set(found, { followed: 0, last: Math.max(t, p.time), wasFollowing: true });
