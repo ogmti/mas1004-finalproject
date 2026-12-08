@@ -42,6 +42,36 @@ function homography(q, bw, bh) {
   return `matrix3d(${m.map((n) => +n.toFixed(6)).join(',')})`;
 }
 
+// 차 내부 질감(6-1단계 4번): 작은 무늬 조각을 한 번만 만들어 SVG 무늬(pattern)로 깐다.
+// 필터(feTurbulence)는 파형이 바뀌는 매 프레임 다시 그려져 무거워서 쓰지 않는다.
+const tiles = {};
+function tile(kind) {
+  if (tiles[kind]) return tiles[kind];
+  const n = 96, c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n);
+  let seed = kind === 'cloth' ? 7 : 13;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let v;
+      if (kind === 'cloth') {
+        // 천: 가로세로로 엮인 결 + 잔 얼룩
+        const weave = ((x % 3 === 0) !== (y % 3 === 0)) ? 1 : 0;
+        v = 0.5 + (weave - 0.5) * 0.35 + (rand() - 0.5) * 0.5;
+      } else {
+        // 가죽: 잔 알갱이(오톨도톨한 결)
+        v = 0.5 + (rand() - 0.5) * 0.7;
+      }
+      const i = (y * n + x) * 4, l = v > 0.5 ? 255 : 0;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = l;
+      img.data[i + 3] = Math.abs(v - 0.5) * 2 * 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return (tiles[kind] = c.toDataURL());
+}
+
 export function drawCar(svg, w, h, camera, wave = null) {
   camera.updateMatrixWorld(true);
   const vp = new THREE.Vector3(-1e6, camera.position.y, 0).project(camera);
@@ -85,13 +115,32 @@ export function drawCar(svg, w, h, camera, wave = null) {
   const full = `M-9,-9H${w + 9}V${h + 9}H-9Z`;
   const inner = outline(0, 0);
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  // 선(닫지 않은 경로): 문 띠의 바느질 자국
+  const line = (drop, x1 = left, x2 = right) => {
+    const z = camera.position.z - D;
+    return `M${[x1, x2].map((x) => screen(new THREE.Vector3(x, a.y - drop, z)).map((n) => n.toFixed(1)).join(',')).join('L')}`;
+  };
+  // 창틀 안쪽 그림자: 창 가장자리에서 바깥으로 갈수록 옅어지는 고리 몇 겹(창 쪽이 가장 어둡다)
+  const shade = [0.015, 0.035, 0.06].map((g, i) => `<path fill="#000" opacity="${[0.14, 0.09, 0.05][i]}" fill-rule="evenodd" d="${path(outline(g * height, 0))}${path(inner)}"/>`).join('');
+  const sill = height * 0.1;
   svg.innerHTML = `
-    <defs><clipPath id="inside"><path clip-rule="evenodd" d="${full}${path(inner)}"/></clipPath></defs>
+    <defs><clipPath id="inside"><path clip-rule="evenodd" d="${full}${path(inner)}"/></clipPath>
+      <pattern id="cloth" patternUnits="userSpaceOnUse" width="96" height="96"><image href="${tile('cloth')}" width="96" height="96"/></pattern>
+      <pattern id="leather" patternUnits="userSpaceOnUse" width="96" height="96"><image href="${tile('leather')}" width="96" height="96"/></pattern>
+      <linearGradient id="door-light" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffd9a8" stop-opacity="0.16"/><stop offset="0.35" stop-color="#ffd9a8" stop-opacity="0"/>
+        <stop offset="1" stop-color="#000" stop-opacity="0.22"/></linearGradient></defs>
     <path fill="#241b18" fill-rule="evenodd" d="${full}${path(outline(-height * 0.012, 0))}"/>
     <path fill="#4a3a32" fill-rule="evenodd" d="${full}${path(inner)}"/>
+    <path fill="url(#cloth)" opacity="0.09" fill-rule="evenodd" d="${full}${path(inner)}"/>
     <g clip-path="url(#inside)">
-      <path fill="#6b5143" d="${band(height * 0.1, height * 4)}"/>
-      <path fill="#8a6a55" d="${band(height * 0.1, height * 0.115)}"/>
+      <path fill="#6b5143" d="${band(sill, height * 4)}"/>
+      <path fill="url(#leather)" opacity="0.1" d="${band(sill, height * 4)}"/>
+      <path fill="url(#door-light)" d="${band(sill, height * 4)}"/>
+      <path fill="#8a6a55" d="${band(sill, sill + height * 0.015)}"/>
+      <path fill="#ffe2b8" opacity="0.18" d="${band(sill, sill + height * 0.004)}"/>
+      <path fill="none" stroke="#3a2b24" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="5 4" d="${line(sill + height * 0.032)}"/>
+      ${shade}
     </g>`;
   // 창 유리: 창문을 v(0 닫힘 ~ 1 다 내림)만큼 내렸을 때의 유리 면과 윗변(화면 좌표 경로).
   // 유리도 창과 같은 평면 위에 있어서, 윗변이 창틀처럼 왼쪽 먼 곳으로 모이며 비스듬히 내려간다.
