@@ -89,7 +89,8 @@ const gearEl = document.getElementById('gear');
 const winEl = document.getElementById('winsw');
 // 주행거리계(점수): 좋음 +2, 괜찮음 +1, 놓쳐도 깎이지 않는다. 숫자 바퀴가 굴러 올라간다.
 const odoEl = document.getElementById('odo');
-const DIGITS = 5, DRUM = 22; // 바퀴 수, 숫자 한 칸 높이(px, index.html과 같게)
+const DIGITS = 5;
+let DRUM = 22; // 숫자 한 칸 높이(px). 계기 높이에 맞춰 resize에서 정한다(index.html의 --drum)
 const drums = Array.from({ length: DIGITS }, () => {
   const d = document.createElement('span');
   d.className = 'drum';
@@ -138,6 +139,9 @@ function resize() {
   winEl.style.height = `${p.win.bh.toFixed(1)}px`;
   winEl.style.transform = p.win.transform;
   Object.assign(odoEl.style, { width: `${p.odo.bw.toFixed(1)}px`, height: `${p.odo.bh.toFixed(1)}px`, transform: p.odo.transform });
+  DRUM = Math.max(10, Math.round(p.odo.bh * 0.9));
+  odoEl.style.setProperty('--drum', `${DRUM}px`);
+  drawOdo(odoShown);
   // 사진 영역: 창 가운데쯤의 3:2 영역(차 내부는 따로 그리므로 찍히지 않는다)
   const ph = Math.min(h * 0.78, (w * 0.8) / 1.5);
   photoRect = { x: Math.max(0, w * 0.6 - ph * 0.75), y: Math.max(0, h * 0.44 - ph / 2), w: ph * 1.5, h: ph };

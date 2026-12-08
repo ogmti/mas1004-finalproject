@@ -144,18 +144,15 @@
     box-shadow: inset 0 5px 8px #000e, inset 0 -2px 2px #ffffff14, 0 0 0 2px #6d5a4c, 0 0 0 3px #b9a89633, 0 2px 4px #000a; }
   #gear { width: 124px; height: 46px; padding: 0 10px 0 12px; border-radius: 23px; gap: 8px; }
   /* 주행거리계(점수): 문 띠에 박힌 작은 계기. 숫자 바퀴가 굴러 올라간다. 좋음 +2, 괜찮음 +1 */
+  /* 창턱 띠 면에 바로 새긴 숫자(상자 없이). 네 모서리는 car.js가 띠의 위아래 선에 맞춘다. */
   #odo { position: fixed; z-index: 2; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box; pointer-events: none;
-    display: flex; align-items: center; gap: 7px; padding: 0 11px; border-radius: 10px; border: 1px solid #120d0b; color: #cdbfae;
-    background: radial-gradient(120% 90% at 50% 0%, #3b2e28 0%, #241b17 55%, #1a1310 100%);
-    box-shadow: inset 0 5px 8px #000e, inset 0 -2px 2px #ffffff14, 0 0 0 2px #6d5a4c, 0 0 0 3px #b9a89633, 0 2px 4px #000a; }
-  #odo .name { font: 600 9px/1.15 system-ui, sans-serif; opacity: 0.75; text-align: right; }
-  #odo .unit { font: 600 10px system-ui, sans-serif; opacity: 0.75; }
-  #odo .drums { display: flex; gap: 2px; padding: 3px; border-radius: 4px; background: #0c0908; box-shadow: inset 0 2px 4px #000, 0 1px 0 #ffffff1a; }
-  #odo .drum { width: 13px; height: 22px; overflow: hidden; border-radius: 2px;
-    background: linear-gradient(#000 0%, #2a2420 30%, #2a2420 70%, #000 100%); }
-  #odo .drum:last-child { background: linear-gradient(#5a4a3e 0%, #e9dcc8 30%, #e9dcc8 70%, #5a4a3e 100%); }
-  #odo .drum i { display: block; font: 700 15px/22px ui-monospace, monospace; text-align: center; font-style: normal; color: #f1e6d4; will-change: transform; }
-  #odo .drum:last-child i { color: #2a201c; }
+    display: flex; align-items: center; justify-content: flex-start; gap: 0.3em; padding: 0; color: #e9d6b8; }
+  #odo .unit { font: 600 calc(var(--drum, 22px) * 0.5) system-ui, sans-serif; opacity: 0.6; text-shadow: 0 -1px 0 #000a, 0 1px 0 #ffffff1f; }
+  #odo .drums { display: flex; gap: 1px; }
+  #odo .drum { width: calc(var(--drum, 22px) * 0.6); height: var(--drum, 22px); overflow: hidden; border-radius: 2px;
+    -webkit-mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); }
+  #odo .drum i { display: block; font: 700 calc(var(--drum, 22px) * 0.68)/var(--drum, 22px) ui-monospace, monospace; text-align: center; font-style: normal; color: #e9d6b8; text-shadow: 0 -1px 0 #000b, 0 1px 0 #ffffff26; will-change: transform; }
+  #odo .drum:last-child i { color: #e7b56a; }
   #gear[hidden], #winsw[hidden], #odo[hidden] { display: none; } /* 파형은 처음 화면에도 보인다(로딩 표시, 곡 전체 모양) */
   #gear svg { width: 21px; height: 21px; flex: none; color: #d9ccbc; filter: drop-shadow(0 -1px 0 #000a); }
   /* 설정인 줄 알 수 있게 홈 안에 새긴 글자(사용자 요청) */
@@ -239,7 +236,7 @@
   <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#4a3a32" stroke-width="7" stroke-linecap="round"/>
   <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#efc39c" stroke-width="3.5" stroke-linecap="round"/>
 </svg></div>
-<div id="odo" aria-label="달린 거리 0" hidden><span class="name">달린<br>거리</span><span class="drums"></span><span class="unit">km</span></div>
+<div id="odo" aria-label="달린 거리 0" hidden><span class="drums"></span><span class="unit">km</span></div>
 <button id="winsw" type="button" aria-label="창문 내리기" title="창문 내리기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5h14l2 4v10H4zM6 7v10h12V9.6L16.8 7z"/></svg><span class="rocker"><i>▲</i><i>▼</i></span><span class="lamp"></span></button>
 <button id="gear" type="button" aria-label="설정" title="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.3 2h3.4l.5 2.6c.6.2 1.2.5 1.7.9l2.5-.9 1.7 2.9-2 1.8c.1.6.1 1.3 0 1.9l2 1.8-1.7 2.9-2.5-.9c-.5.4-1.1.7-1.7.9l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.2-.5-1.7-.9l-2.5.9-1.7-2.9 2-1.8c-.1-.6-.1-1.3 0-1.9l-2-1.8 1.7-2.9 2.5.9c.5-.4 1.1-.7 1.7-.9zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" transform="translate(0 1)"/></svg><span class="label">설정</span><span class="lever"></span><span class="lamp"></span></button>
 <div id="nag" hidden><span class="who">운전석</span><p></p></div>
