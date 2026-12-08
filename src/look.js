@@ -25,15 +25,27 @@ void main(){ vec3 d=normalize(vDir); float h=d.y; float s=max(dot(d,sunDir),0.);
  if(h<0.) c=mix(c, ground, clamp(-h*12.,0.,1.));
  gl_FragColor=vec4(c*k,1.);}`;
 
+// 가림 판정: 둘레의 점이 이 면에서 15° 넘게 솟아 있을 때만 가린 것으로 친다. 비스듬히 보면 1cm 높이의 차선 페인트도
+// 깊이 차이가 커 보여서, 깊이만 비교하면 도로 선을 따라 점무늬 그늘이 생겼다(2026-12-08).
 const AO_FS = `uniform sampler2D depth; uniform mat4 proj, projInv; uniform vec3 kernel[16]; uniform float radius, power; varying vec2 vUv;
 vec3 vp(vec2 uv){ float d=texture2D(depth,uv).x; vec4 c=projInv*vec4(uv*2.-1., d*2.-1., 1.); return c.xyz/c.w; }
-float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-void main(){ float d0=texture2D(depth,vUv).x; if(d0>=0.99999){gl_FragColor=vec4(1.);return;}
+float b2(vec2 q){ return mod(q.x*2.+q.y*3.,4.); }
+float bayer(vec2 q){ return 4.*b2(mod(q,2.))+b2(mod(floor(q/2.),2.)); }
+void main(){ float d0=texture2D(depth,vUv).x; if(d0>=0.99999){gl_FragColor=vec4(1.,1e4,0.,1.);return;}
  vec3 p=vp(vUv); vec3 n=normalize(cross(dFdx(p),dFdy(p)));
- vec3 rv=normalize(vec3(hash(vUv*913.)*2.-1., hash(vUv*177.+3.)*2.-1., 0.)); vec3 t=normalize(rv-n*dot(rv,n)); vec3 b=cross(n,t); mat3 tbn=mat3(t,b,n);
+ float ang=(bayer(floor(gl_FragCoord.xy))+0.5)/16.*6.2832;
+ vec3 rv=vec3(cos(ang),sin(ang),0.); vec3 t=rv-n*dot(rv,n); t=length(t)<1e-3?normalize(cross(n,vec3(0.,0.,1.))):normalize(t); vec3 b=cross(n,t); mat3 tbn=mat3(t,b,n);
  float rad=radius*clamp(-p.z/12.,0.6,6.); float occ=0.;
- for(int i=0;i<16;i++){ vec3 s=p+tbn*kernel[i]*rad; vec4 o=proj*vec4(s,1.); o.xy/=o.w; vec2 uv=o.xy*0.5+0.5; if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) continue; float sd=vp(uv).z; float rc=smoothstep(0.,1.,rad/abs(p.z-sd)); occ+= (sd>=s.z+0.03*rad?1.:0.)*rc; }
- gl_FragColor=vec4(vec3(pow(1.-occ/16.,power)),1.);}`;
+ for(int i=0;i<16;i++){ vec3 s=p+tbn*kernel[i]*rad; vec4 o=proj*vec4(s,1.); o.xy/=o.w; vec2 uv=o.xy*0.5+0.5; if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) continue; vec3 q=vp(uv); if(q.z<s.z+0.02*rad) continue; vec3 v=q-p; float L=length(v); occ+= smoothstep(0.15,0.4,dot(v,n)/max(L,1e-4))*(1.-smoothstep(rad,2.*rad,L)); }
+ gl_FragColor=vec4(pow(1.-occ/16.,power),-p.z,0.,1.);}`;
+// AO 잡음 지우기: 4×4 칸(회전 무늬 한 벌)을 평균 내되, 깊이가 많이 다른 칸은 빼서 경계 너머로 번지지 않게 한다.
+// 예전에는 화소마다 무작위로 돌리고 경계와 상관없이 흐려서, 도로 끝 턱 아래에 어두운 얼룩이 줄지어 생겼다(2026-12-08).
+const AOBLUR_FS = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;
+void main(){ vec2 c=texture2D(t,vUv).rg; if(c.y>9e3){gl_FragColor=vec4(1.,c.y,0.,1.);return;}
+ float s=0., w=0.;
+ for(int i=0;i<4;i++) for(int j=0;j<4;j++){ vec2 o=vec2(float(i)-2.,float(j)-2.); vec2 q=texture2D(t,vUv+o*px).rg;
+  float k=1./(1.+pow(abs(q.y-c.y)/(0.05*c.y+0.05),2.)); s+=q.x*k; w+=k; }
+ gl_FragColor=vec4(s/w,c.y,0.,1.);}`;
 
 const BLUR_FS = 'uniform sampler2D t; uniform vec2 dir; varying vec2 vUv; void main(){ vec3 s=texture2D(t,vUv).rgb*0.227; s+=(texture2D(t,vUv+dir*1.384).rgb+texture2D(t,vUv-dir*1.384).rgb)*0.316; s+=(texture2D(t,vUv+dir*3.23).rgb+texture2D(t,vUv-dir*3.23).rgb)*0.07; gl_FragColor=vec4(s,1.);}';
 // 빛줄기: 하늘이 보이는 곳만 남겨 해 쪽으로 번지게 한다.
@@ -99,6 +111,7 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
     kernel.push(v.multiplyScalar(s * (0.3 + rnd() * 0.7)));
   }
   const ao = sm({ depth: { value: null }, proj: { value: new THREE.Matrix4() }, projInv: { value: new THREE.Matrix4() }, kernel: { value: kernel }, radius: { value: 0.9 }, power: { value: 1.6 } }, AO_FS);
+  const aoBlur = sm({ t: { value: null }, px: { value: new THREE.Vector2() } }, AOBLUR_FS);
   const blur = sm({ t: { value: null }, dir: { value: new THREE.Vector2() } }, BLUR_FS);
   const mask = sm({ t: { value: null }, depth: { value: null }, sun: { value: new THREE.Vector2() }, asp: { value: 1 } }, MASK_FS);
   const rays = sm({ t: { value: null }, sun: { value: new THREE.Vector2() }, decay: { value: 0.965 }, dens: { value: 0.9 } }, RAYS_FS);
@@ -133,7 +146,9 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
     if (!low) {
       ao.uniforms.depth.value = mask.uniforms.depth.value = depthTexture;
       mask.uniforms.t.value = rt.texture;
-      compU.ao.value = targets.aoA.texture;
+      compU.ao.value = targets.aoB.texture;
+      aoBlur.uniforms.t.value = targets.aoA.texture;
+      aoBlur.uniforms.px.value.set(1 / targets.aoA.width, 1 / targets.aoA.height);
       compU.rays.value = targets.grA.texture;
     }
   }
@@ -156,7 +171,7 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
       ao.uniforms.proj.value.copy(camera.projectionMatrix);
       ao.uniforms.projInv.value.copy(camera.projectionMatrixInverse);
       pass(ao, t.aoA);
-      blurTwice(t.aoA, t.aoB, W / 2, H / 2, 1.5, 2);
+      pass(aoBlur, t.aoB);
       sunPoint.copy(camera.position).addScaledVector(sunDir, 500).project(camera);
       mask.uniforms.sun.value.set(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5);
       rays.uniforms.sun.value.copy(mask.uniforms.sun.value);
