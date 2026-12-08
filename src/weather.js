@@ -37,7 +37,7 @@ export const rainyColor = (color) => overcast(color, 0.7, 0.85);
 const FALL = 9; // m/s
 const BOX = { x: [-48, 22], y: [-0.2, 14], z: [-2.5, -42] };
 function createStreaks(scene, low) {
-  const n = low ? 700 : 1600;
+  const n = low ? 450 : 1000; // 6-1단계: 조금 줄였다(처음 1600, 낮은 화질 700)
   const pos = new Float32Array(n * 6);
   const drops = [];
   const r = (a, b) => a + Math.random() * (b - a);
@@ -45,7 +45,7 @@ function createStreaks(scene, low) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-    color: 0xd4dce6, transparent: true, opacity: 0.32, depthWrite: false,
+    color: 0xd4dce6, transparent: true, opacity: 0.26, depthWrite: false,
   }));
   lines.frustumCulled = false;
   lines.visible = false;
@@ -76,78 +76,72 @@ function createStreaks(scene, low) {
   };
 }
 
-// 창 유리의 빗방울(2D 캔버스, 창 윤곽 안). 작은 방울이 붙어 있다가, 커지면 바람에 밀려 뒤(오른쪽)로 비스듬히 흘러내린다.
-// 노트 고리(#rings)보다 아래에 그려서 노트를 가리지 않는다.
+// 창 유리의 빗방울(2D 캔버스, 창 윤곽 안). 노트 고리(#rings)보다 아래에 그려서 노트를 가리지 않는다.
+// 6-1단계(사용자: "점과 선을 함께 연결해놓은 상태라서 … 징그럽게 느껴지기 때문에 빗방울 더 자연스럽게 바꾸고 수를 줄이고"):
+// 꼬리(선)를 없앴다. 둥근 방울이 천천히 맺혔다가 사라지고, 가끔 하나가 뒤(오른쪽) 아래로 미끄러진다.
+// 성능: 방울은 흐릿한 모양이라 배율 1로 그린다(레티나 2배로 매 프레임 다시 그리면 큰 화면에서 프레임이 떨어졌다).
 function createDrops(canvas, low) {
   const g = canvas.getContext('2d');
-  let w = 1, h = 1, dpr = 1;
+  let w = 1, h = 1;
   const drops = [];
   let open = 0; // 창문을 내린 정도(0~1)
-  // 방울 그림(크기별로 미리 그려 둔다): 가장자리가 어둡고 위쪽에 작은 빛
+  let drawn = -1; // 마지막으로 그린 투명도(멈춰 있을 때 다시 그리지 않으려고)
+  // 방울 그림: 가운데는 거의 투명하고 아래 가장자리가 살짝 어둡고 위쪽에 작은 빛
   const sprite = document.createElement('canvas');
-  sprite.width = sprite.height = 64;
+  sprite.width = sprite.height = 48;
   {
     const s = sprite.getContext('2d');
-    const body = s.createRadialGradient(30, 28, 4, 32, 32, 30);
-    body.addColorStop(0, 'rgba(235,240,245,0.10)');
-    body.addColorStop(0.7, 'rgba(200,210,220,0.18)');
-    body.addColorStop(0.92, 'rgba(40,45,55,0.35)');
-    body.addColorStop(1, 'rgba(40,45,55,0)');
+    const body = s.createRadialGradient(24, 21, 2, 24, 24, 22);
+    body.addColorStop(0, 'rgba(235,240,245,0.05)');
+    body.addColorStop(0.75, 'rgba(210,218,226,0.12)');
+    body.addColorStop(0.93, 'rgba(50,55,65,0.18)');
+    body.addColorStop(1, 'rgba(50,55,65,0)');
     s.fillStyle = body;
-    s.beginPath(); s.arc(32, 32, 30, 0, Math.PI * 2); s.fill();
-    s.fillStyle = 'rgba(255,255,255,0.75)';
-    s.beginPath(); s.ellipse(24, 21, 6, 4, -0.5, 0, Math.PI * 2); s.fill();
+    s.beginPath(); s.arc(24, 24, 22, 0, Math.PI * 2); s.fill();
+    s.fillStyle = 'rgba(255,255,255,0.45)';
+    s.beginPath(); s.ellipse(18, 16, 4, 2.6, -0.5, 0, Math.PI * 2); s.fill();
   }
-  const MAX = low ? 140 : 260;
+  const MAX = low ? 40 : 70;
+  const BORN = low ? 4 : 7; // 1초에 새로 맺히는 방울 수
   return {
-    resize(width, height, ratio) {
-      w = width; h = height; dpr = Math.min(ratio, low ? 1 : 2);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+    resize(width, height) {
+      w = width; h = height;
+      canvas.width = Math.round(w);
+      canvas.height = Math.round(h);
+      drawn = -1;
     },
     set open(v) { open = v; },
-    clear() { drops.length = 0; g.clearRect(0, 0, canvas.width, canvas.height); },
-    // dt: 실제 초, speed: 차의 빠르기(0~1), raining: 새 방울이 생기는지
-    update(dt, speed, raining) {
-      if (raining && drops.length < MAX) {
-        const born = dt * (low ? 18 : 32);
-        const count = Math.min(6, Math.floor(born) + (Math.random() < born % 1 ? 1 : 0));
-        for (let k = 0; k < count; k++) {
-          drops.push({ x: Math.random() * w, y: Math.random() * h, r: 1.5 + Math.random() ** 3 * 5, vx: 0, vy: 0, trail: [] });
-        }
+    clear() { drops.length = 0; g.clearRect(0, 0, canvas.width, canvas.height); drawn = -1; },
+    // dt: 실제 초, speed: 차의 빠르기(0~1)
+    update(dt, speed) {
+      const alpha = 1 - open;
+      if (dt === 0 && alpha === drawn) return; // 멈춰 있으면 그대로 둔다
+      if (drops.length < MAX && Math.random() < dt * BORN) {
+        drops.push({ x: Math.random() * w, y: Math.random() * h, r: 1.6 + Math.random() ** 2 * 3.2,
+          age: 0, life: 6 + Math.random() * 10, slide: Math.random() < 0.12, vy: 0, wob: Math.random() * 6 });
       }
       for (let i = drops.length - 1; i >= 0; i--) {
         const d = drops[i];
-        // 큰 방울만 흘러내린다. 차가 빠를수록 뒤(오른쪽)로 많이 밀린다.
-        if (d.r > 4.2) {
-          d.vy = Math.min(d.vy + dt * 60, 90);
-          d.vx = 140 * speed;
-          d.x += d.vx * dt; d.y += d.vy * dt;
-          d.r -= dt * 0.6; // 흐르며 조금씩 남기고 작아진다
-          d.trail.push([d.x, d.y]);
-          if (d.trail.length > 14) d.trail.shift();
-        } else if (raining && Math.random() < dt * 0.15) {
-          d.r += 0.6; // 다른 방울과 합쳐지는 것처럼 가끔 커진다
+        d.age += dt;
+        if (d.slide && d.age > 1.5) {
+          // 미끄러지는 방울: 천천히 빨라지고, 차가 빠를수록 뒤로 비스듬히. 좌우로 조금 흔들린다.
+          d.vy = Math.min(d.vy + dt * 25, 55);
+          d.x += (40 * speed + Math.sin(d.age * 3 + d.wob) * 6) * dt;
+          d.y += d.vy * dt;
         }
-        if (d.y > h + 10 || d.x > w + 10 || d.r < 1) drops.splice(i, 1);
+        if (d.age > d.life || d.y > h + 10 || d.x > w + 10) drops.splice(i, 1);
       }
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, w, h);
-      const alpha = 1 - open;
+      drawn = alpha;
       if (alpha <= 0.01) return;
-      g.globalAlpha = alpha;
-      g.strokeStyle = 'rgba(215,225,235,0.22)';
-      g.lineCap = 'round';
       for (const d of drops) {
-        if (d.trail.length > 1) {
-          g.lineWidth = d.r * 0.7;
-          g.beginPath();
-          g.moveTo(...d.trail[0]);
-          for (const p of d.trail) g.lineTo(...p);
-          g.stroke();
-        }
-        const s = d.r * 2.2;
-        g.drawImage(sprite, d.x - s / 2, d.y - s / 2, s, s * (d.r > 4.2 ? 1.15 : 1));
+        // 맺힐 때 0.6초 동안 커지고, 끝나기 2초 전부터 옅어진다(마른다)
+        const grow = Math.min(1, d.age / 0.6);
+        g.globalAlpha = alpha * Math.min(1, (d.life - d.age) / 2) * grow;
+        const s = d.r * 2.4 * (0.6 + 0.4 * grow);
+        const tall = d.slide && d.vy > 0 ? 1.18 : 1; // 미끄러질 때 살짝 길쭉하게
+        g.drawImage(sprite, d.x - s / 2, d.y - s * tall / 2, s, s * tall);
       }
       g.globalAlpha = 1;
     },
@@ -212,7 +206,7 @@ export function createWeather({ scene, canvas, low }) {
     update(dt, move) {
       if (kind !== 'rain') return;
       streaks.update(dt, move);
-      drops.update(dt, dt > 0 ? Math.min(1, move / dt / DRIVE) : 0, true);
+      drops.update(dt, dt > 0 ? Math.min(1, move / dt / DRIVE) : 0);
     },
   };
 }
