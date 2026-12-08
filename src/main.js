@@ -87,6 +87,28 @@ function setGlass(v) {
 
 const gearEl = document.getElementById('gear');
 const winEl = document.getElementById('winsw');
+// 주행거리계(점수): 좋음 +2, 괜찮음 +1, 놓쳐도 깎이지 않는다. 숫자 바퀴가 굴러 올라간다.
+const odoEl = document.getElementById('odo');
+const DIGITS = 5, DRUM = 22; // 바퀴 수, 숫자 한 칸 높이(px, index.html과 같게)
+const drums = Array.from({ length: DIGITS }, () => {
+  const d = document.createElement('span');
+  d.className = 'drum';
+  d.innerHTML = `<i>${[...'01234567890'].join('<br>')}</i>`;
+  odoEl.querySelector('.drums').append(d);
+  return d.firstChild;
+});
+let odoShown = 0, odoTarget = -1;
+const scoreOf = (c) => 2 * c.good + c.ok;
+function drawOdo(v) {
+  for (let i = 0; i < DIGITS; i++) {
+    const unit = 10 ** i, below = v % unit;
+    let pos = Math.floor(v / unit) % 10;
+    if (i === 0) pos = v % 10;
+    else if (below > unit - 1) pos += below - (unit - 1); // 아래 자리가 9에서 넘어갈 때 함께 굴러간다
+    drums[DIGITS - 1 - i].style.transform = `translateY(${(-pos * DRUM).toFixed(2)}px)`;
+  }
+}
+drawOdo(0);
 let wave = null; // 곡의 소리 크기(진행 표시용, 0~1)
 let carProgress = () => {};
 // 로딩 화면(6-1단계 2번): 내려받는 동안 창틀의 가는 줄이 채워지고, 곡을 불러오면 파형이 왼쪽부터 그려진다.
@@ -115,6 +137,7 @@ function resize() {
   winEl.style.width = `${p.win.bw.toFixed(1)}px`;
   winEl.style.height = `${p.win.bh.toFixed(1)}px`;
   winEl.style.transform = p.win.transform;
+  Object.assign(odoEl.style, { width: `${p.odo.bw.toFixed(1)}px`, height: `${p.odo.bh.toFixed(1)}px`, transform: p.odo.transform });
   // 사진 영역: 창 가운데쯤의 3:2 영역(차 내부는 따로 그리므로 찍히지 않는다)
   const ph = Math.min(h * 0.78, (w * 0.8) / 1.5);
   photoRect = { x: Math.max(0, w * 0.6 - ph * 0.75), y: Math.max(0, h * 0.44 - ph / 2), w: ph * 1.5, h: ph };
@@ -154,6 +177,7 @@ function showMenu(next, text = '') {
   // 처음 화면(과 거기서 연 설정)에서는 설정 단추를 감추고, 플레이를 누르면 나온다(사용자 요청).
   gearEl.hidden = next === 'title' || (next === 'settings' && backTo === 'title');
   winEl.hidden = gearEl.hidden;
+  odoEl.hidden = gearEl.hidden;
   document.body.classList.toggle('front', gearEl.hidden);
   if (next === 'title' && song) carProgress(0); // 처음 화면의 파형은 아직 아무 데도 지나지 않은 모습 // 진행 표시도 같이 감춘다
   quote.hidden = next !== 'arrived';
@@ -214,6 +238,9 @@ async function go(kind) {
   notes.setPhase(DRIVE * (time - songTime));
   if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
   judge.reset();
+  odoShown = 0;
+  odoTarget = -1;
+  drawOdo(0);
   feedback.reset();
   photos.reset();
   rest.reset();
@@ -329,6 +356,12 @@ renderer.setAnimationLoop((now) => {
   if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
     journey.update(songTime, goodRun);
+    const score = scoreOf(judge.counts());
+    if (score !== odoTarget) { odoTarget = score; odoEl.setAttribute('aria-label', `달린 거리 ${score}`); }
+    if (odoShown !== score) {
+      odoShown = Math.min(score, odoShown + Math.max(0.5, (score - odoShown) * 6) * step); // 천천히 굴러 따라간다
+      drawOdo(odoShown);
+    }
     song.muffle(state === 'paused' ? 0 : journey.halted(songTime));
     carProgress(songTime / song.buffer.duration);
     // 창문을 내리면 유리에 비친 판정선도 그만큼 옅어진다.
@@ -401,7 +434,7 @@ function showResult() {
   rest.reset();
   winEl.classList.remove('on');
   clock.hidden = true;
-  resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}`;
+  resultBox.textContent = `달린 거리 ${scoreOf(c)}km · 좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}`;
   showMenu('arrived');
   if (photos.shots.length) develop('film');
 }

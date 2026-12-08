@@ -15,9 +15,10 @@ const LAST_JUDGE = 0.16; // 마지막 노트 끝에서 판정이 끝나기까지
 const CARD_UNTIL = 5; // 곡 정보 카드가 보이는 곡 시각(초). 그 뒤 CARD_FADE 동안 사라진다.
 const CARD_FADE = 0.8;
 const CARD_RISE = 0.8; // 곡 정보 카드가 떠오르는 시간(초)
-const LINES = { arrive: '다 왔어~', awake: '안 자고 있었네? 다 왔으니까 내리자' };
-const AWAKE_AFTER = 1.8; // 두 번째 대사는 첫 대사 뒤 이만큼 지나서
-const LAST_LINE = 2.4; // 마지막 대사를 읽을 시간. 그 뒤 결과가 나온다.
+// 도착 소리(사용자: "마지막 집에 다 왔다 말풍선도 그냥 빼자 그대신 깜빡이 키는 소리나 도착한걸 알 수 있는 소리들을 채우자"):
+// 차가 서기 시작하면 깜빡이 딸깍 소리, 서면 깜빡이를 끄고 기어를 넣는 소리, 시동이 꺼지며 잦아드는 엔진 소리, 마지막에 안전띠 푸는 소리.
+const BLINK = 0.42; // 깜빡이 한 번(초)
+const AFTER_STOP = 2.4; // 차가 서고 결과가 나오기까지(초)
 const LINE_IN = [4.5, 6]; // 판정선이 나타나는 곡 시각(카운트다운 전에)
 
 // 곡 진행률 p에 따른 장면(결정 M: 완전한 밤까지). 사이는 부드럽게 섞는다.
@@ -160,8 +161,7 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   line2.textContent = [difficulty && `난이도 ${difficulty}`, `노트 ${notes.playable.length}개`].filter(Boolean).join(' · ');
 
   let ticks = [];
-  let said = 0; // 도착 대사를 몇 번 했는지
-  let awake = false; // 두 번째 대사를 할지
+  let sounds = []; // 도착 소리 { at, play, done }
   let shownSky = '';
   let haltAt = null; // 차가 신호에 서 있는 풍경 시각(signal.js)
   let forced = null; // 개발용: 곡 시각 대신 이 진행률의 하늘을 그린다
@@ -201,6 +201,46 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   }
   const speed = (s) => (s <= arrive ? 1 : 1 - smooth(Math.min((s - arrive) / STOP, 1)));
 
+  // 도착 소리들. 모두 짧게 합성한다(파일을 쓰지 않는다).
+  function out() { return song.ctx.master ?? song.ctx.destination; }
+  function burst(freq, q, gain, len, at = 0) {
+    const ctx = song.ctx, when = ctx.currentTime + at;
+    const n = Math.round(ctx.sampleRate * len), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+    const src = new AudioBufferSourceNode(ctx, { buffer: buf });
+    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: freq, Q: q });
+    const g = new GainNode(ctx, { gain });
+    src.connect(band).connect(g).connect(out());
+    src.start(when);
+  }
+  function tone(freq, gain, len, at = 0, type = 'sine', to = freq) {
+    const ctx = song.ctx, when = ctx.currentTime + at;
+    const osc = new OscillatorNode(ctx, { type, frequency: freq });
+    osc.frequency.exponentialRampToValueAtTime(to, when + len);
+    const g = new GainNode(ctx, { gain: 0 });
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(gain, when + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + len);
+    osc.connect(g).connect(out());
+    osc.start(when);
+    osc.stop(when + len + 0.05);
+  }
+  function arrival() {
+    const list = [];
+    // 깜빡이: 서기 시작할 때부터 설 때까지 딸깍-딸깍(높고 낮은 소리를 번갈아)
+    for (let t = arrive + 0.3, i = 0; t < stopAt + 0.4; t += BLINK, i++) {
+      list.push({ at: t, play: () => burst(i % 2 ? 1900 : 2600, 9, 0.5, 0.035) });
+    }
+    // 깜빡이 끄는 소리(조금 큰 딸깍), 기어를 P에 넣는 소리(묵직한 철컥)
+    list.push({ at: stopAt + 0.45, play: () => burst(1500, 4, 0.7, 0.05) });
+    list.push({ at: stopAt + 0.75, play: () => { burst(500, 2, 0.6, 0.09); burst(1100, 3, 0.3, 0.06, 0.05); } });
+    // 시동 끄기: 낮게 잦아드는 엔진 소리
+    list.push({ at: stopAt + 1.1, play: () => tone(70, 0.09, 1.1, 0, 'sawtooth', 30) });
+    // 안전띠 푸는 소리(딸깍 + 스르륵)
+    list.push({ at: stopAt + 1.9, play: () => { burst(3200, 6, 0.6, 0.03); burst(5000, 1, 0.12, 0.35, 0.06); } });
+    return list.map((e) => ({ ...e, done: false }));
+  }
+
   function tick(at) {
     const ctx = song.ctx;
     const when = song.startAt + at;
@@ -234,15 +274,13 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
 
   return {
     arrive, stopAt, counts, log, dist, speed, duration, halt, halted,
-    get said() { return said; },
     get haltAt() { return haltAt; },
 
     // 곡이 출발할 때. 지금 풍경 시각(time)과 곡 시각(s)으로 차가 멈출 풍경 시각을 정해 집을 세워 둔다.
     start(s, time) {
       ticks.forEach((o) => o.stop());
       ticks = counts.filter((c) => c.at > s).map((c) => tick(c.at));
-      said = 0;
-      awake = false;
+      sounds = arrival();
       log.counts.length = 0;
       scenery.setHome(time + dist(stopAt) - dist(s));
       haltAt = halt ? time + dist(halt.from + SLOW) - dist(s) : null;
@@ -257,7 +295,7 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
       daylight(0);
     },
     // 결과를 보여 줘도 되는 곡 시각(초): 차가 멈추고 도착 대사를 다 한 뒤
-    get doneAt() { return stopAt + (awake ? AWAKE_AFTER : 0) + LAST_LINE; },
+    get doneAt() { return stopAt + AFTER_STOP; },
 
     // s: 곡 시각(초), good: 놓친 노트가 적었는지(두 번째 대사)
     // 지금 하늘의 이름(늦은 오후, 노을 …)과 곡 제목. 엽서에 쓴다.
@@ -289,15 +327,12 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
       // 판정선: 카운트다운 전에 나타나고, 마지막 판정 뒤 사라진다. 어두워질수록 조금 밝게.
       const show = clamp01((s - LINE_IN[0]) / (LINE_IN[1] - LINE_IN[0])) * (1 - clamp01((s - arrive) / 1.5));
       line.style.opacity = (show * (0.55 + 0.35 * clamp01(s / duration))).toFixed(3);
-      // 도착 대사
-      if (said === 0 && s >= stopAt) {
-        said = 1;
-        awake = good();
-        feedback.speak(LINES.arrive, s * 1000, (awake ? AWAKE_AFTER : LAST_LINE) * 1000);
-      }
-      if (said === 1 && awake && s >= stopAt + AWAKE_AFTER) {
-        said = 2;
-        feedback.speak(LINES.awake, s * 1000, LAST_LINE * 1000);
+      // 도착 소리: 그 시각을 지날 때 한 번(건너뛰어 많이 지났으면 내지 않는다). 일시정지하면 함께 멈춘다.
+      for (const e of sounds) {
+        if (!e.done && s >= e.at) {
+          e.done = true;
+          if (s - e.at < 0.25) e.play();
+        }
       }
       return scene;
     },

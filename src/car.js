@@ -217,6 +217,31 @@ export function drawCar(svg, w, h, camera, wave = null) {
     const bw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
     const bh = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
     gear.win = { bw, bh, transform: homography(q, bw, bh) };
+    // 주행거리계(점수, 사용자가 동그라미 친 자리): 창문 스위치 오른쪽 위, 창턱 바느질 바로 아래.
+    // 같은 평면의 판을 투영하고(기울기는 문 띠와 같다), 자기 가운데를 기준으로 화면에서 높이 ODO_H가 되게 키운 뒤
+    // 왼쪽 위 모서리를 창문 스위치 오른쪽, 바느질 선 아래에 맞춘다.
+    const ODO_H = 36, ODO_RATIO = 3.6; // 화면 높이(px), 가로:세로
+    const oy = a.y - height * 0.2, ox = p2 + D * 0.04;
+    let r = (len) => [[ox, oy], [ox + len, oy], [ox + len, oy - height * 0.06], [ox, oy - height * 0.06]].map(([x, y]) => screen(new THREE.Vector3(x, y, z)));
+    let len = D * 0.3, rq = r(len);
+    for (let k = 0; k < 4; k++) {
+      const [sw, sh] = [Math.hypot(rq[1][0] - rq[0][0], rq[1][1] - rq[0][1]), Math.hypot(rq[3][0] - rq[0][0], rq[3][1] - rq[0][1])];
+      len *= ODO_RATIO / (sw / sh);
+      rq = r(len);
+    }
+    const k0 = ODO_H / Math.hypot(rq[3][0] - rq[0][0], rq[3][1] - rq[0][1]);
+    const ocx = rq.reduce((n, p) => n + p[0], 0) / 4, ocy = rq.reduce((n, p) => n + p[1], 0) / 4;
+    rq = rq.map(([x, y]) => [ocx + (x - ocx) * k0, ocy + (y - ocy) * k0]);
+    // 바느질 선(화면에서 곧은 선)의 y
+    const s1 = screen(new THREE.Vector3(a.x, a.y - height * 0.132, z)), s2 = screen(new THREE.Vector3(a.x + D, a.y - height * 0.132, z));
+    const stitchY = (x) => s1[1] + ((s2[1] - s1[1]) * (x - s1[0])) / (s2[0] - s1[0]);
+    const left = q[1][0] + 16;
+    let tx = left - rq[0][0], ty = stitchY(left) + 8 - rq[0][1];
+    ty = Math.min(ty, h - 8 - Math.max(...rq.map((p) => p[1]))); // 화면 아래로 나가지 않게
+    rq = rq.map(([x, y]) => [x + tx, y + ty]);
+    const ow = (Math.hypot(rq[1][0] - rq[0][0], rq[1][1] - rq[0][1]) + Math.hypot(rq[2][0] - rq[3][0], rq[2][1] - rq[3][1])) / 2;
+    const oh = (Math.hypot(rq[3][0] - rq[0][0], rq[3][1] - rq[0][1]) + Math.hypot(rq[2][0] - rq[1][0], rq[2][1] - rq[1][1])) / 2;
+    gear.odo = { bw: ow, bh: oh, transform: homography(rq, ow, oh) };
   }
 
   // 시계(6-1단계 4번): 창밖 왼쪽 위에 떠 있던 곡 시간을 위쪽 창틀, 파형 앞에 새긴다. 같은 평면에 matrix3d로 붙인다.
