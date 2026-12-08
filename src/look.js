@@ -39,8 +39,15 @@ const BLUR_FS = 'uniform sampler2D t; uniform vec2 dir; varying vec2 vUv; void m
 // 빛줄기: 하늘이 보이는 곳만 남겨 해 쪽으로 번지게 한다.
 const MASK_FS = 'uniform sampler2D t,depth; uniform vec2 sun; uniform float asp; varying vec2 vUv; void main(){ float sky=step(0.99999,texture2D(depth,vUv).x); vec3 c=texture2D(t,vUv).rgb; vec2 d=vUv-sun; d.x*=asp; float f=exp(-length(d)*3.); gl_FragColor=vec4(c*sky*f,1.);}';
 const RAYS_FS = 'uniform sampler2D t; uniform vec2 sun; uniform float decay,dens; varying vec2 vUv; void main(){ vec2 uv=vUv; vec2 st=(uv-sun)*dens/64.; vec3 acc=vec3(0.); float w=1.; for(int i=0;i<64;i++){ uv-=st; acc+=texture2D(t,uv).rgb*w; w*=decay; } gl_FragColor=vec4(acc/28.,1.);}';
-const BRIGHT_FS = 'uniform sampler2D t; uniform float th; varying vec2 vUv; void main(){vec3 c=texture2D(t,vUv).rgb; float l=dot(c,vec3(.2126,.7152,.0722)); gl_FragColor=vec4(c*smoothstep(th,th+0.8,l),1.);}';
-const COPY_FS = 'uniform sampler2D t; varying vec2 vUv; void main(){gl_FragColor=texture2D(t,vUv);}';
+// 빛 번짐용으로 줄일 때는 줄어든 한 칸에 들어가는 원래 화소 4×4를 모두 본다(겹선형 표본 4개).
+// 예전처럼 한 점만 보면 아주 작고 밝은 것(가로등 전구)이 칸에 걸리느냐에 따라 빛 번짐이 커졌다 작아졌다 깜빡였다(2026-12-08).
+const BOX = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;
+vec3 tap(vec2 o){ return texture2D(t, vUv + o*px).rgb; }`;
+const BRIGHT_FS = `${BOX} uniform float th;
+vec3 cut(vec3 c){ float l=dot(c,vec3(.2126,.7152,.0722)); return c*smoothstep(th,th+0.8,l); }
+void main(){ gl_FragColor=vec4((cut(tap(vec2(-1,-1)))+cut(tap(vec2(1,-1)))+cut(tap(vec2(-1,1)))+cut(tap(vec2(1,1))))*0.25,1.);}`;
+const COPY_FS = `${BOX}
+void main(){ gl_FragColor=vec4((tap(vec2(-1,-1))+tap(vec2(1,-1))+tap(vec2(-1,1))+tap(vec2(1,1)))*0.25,1.);}`;
 const COMP_FS = `uniform sampler2D t,ao,rays,b1,b2; uniform float exposure,rayK,bloom,aoK,vig,sat; varying vec2 vUv;
 vec3 aces(vec3 x){ mat3 m1=mat3(0.59719,0.07600,0.02840,0.35458,0.90834,0.13383,0.04823,0.01566,0.83777); mat3 m2=mat3(1.60475,-0.10208,-0.00327,-0.53108,1.10813,-0.07276,-0.07367,-0.00605,1.07602); vec3 v=m1*x; vec3 a=v*(v+0.0245786)-0.000090537; vec3 b=v*(0.983729*v+0.4329510)+0.238081; return clamp(m2*(a/b),0.,1.);}
 vec3 toSRGB(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-0.055,step(0.0031308,c));}
@@ -95,8 +102,8 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
   const blur = sm({ t: { value: null }, dir: { value: new THREE.Vector2() } }, BLUR_FS);
   const mask = sm({ t: { value: null }, depth: { value: null }, sun: { value: new THREE.Vector2() }, asp: { value: 1 } }, MASK_FS);
   const rays = sm({ t: { value: null }, sun: { value: new THREE.Vector2() }, decay: { value: 0.965 }, dens: { value: 0.9 } }, RAYS_FS);
-  const bright = sm({ t: { value: null }, th: { value: 1.2 } }, BRIGHT_FS);
-  const copy = sm({ t: { value: null } }, COPY_FS);
+  const bright = sm({ t: { value: null }, th: { value: 1.2 }, px: { value: new THREE.Vector2() } }, BRIGHT_FS);
+  const copy = sm({ t: { value: null }, px: { value: new THREE.Vector2() } }, COPY_FS);
   const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   white.needsUpdate = black.needsUpdate = true;
@@ -115,8 +122,9 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
     if (targets) Object.values(targets).forEach((t) => t.dispose());
     const depthTexture = new THREE.DepthTexture(W, H);
     depthTexture.type = THREE.FloatType;
-    // 풍경 한 장. 캔버스 자체가 화면 배율 1.5~2배라 따로 계단 현상을 줄이지 않는다.
-    const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture });
+    // 풍경 한 장. 따로 그리는 그림에는 캔버스의 안티에일리어싱이 적용되지 않아서, 도로 끝 흰 선처럼 가는 선이
+    // 계단처럼 끊겨 검은 점이 줄지어 보였다(2026-12-08 사용자 의견). 여러 번 샘플링(MSAA)해 가장자리를 매끈하게 한다.
+    const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture, samples: low ? 2 : 4 });
     targets = { rt, b1: mk(W / 4, H / 4), b2: mk(W / 4, H / 4), c1: mk(W / 16, H / 16), c2: mk(W / 16, H / 16) };
     if (!low) Object.assign(targets, { aoA: mk(W / 2, H / 2), aoB: mk(W / 2, H / 2), grA: mk(W / 4, H / 4), grB: mk(W / 4, H / 4) });
     compU.t.value = rt.texture;
@@ -156,9 +164,11 @@ export function createLook(renderer, scene, camera, { low = false } = {}) {
       if (compU.rayK.value > 0.001) { pass(mask, t.grB); rays.uniforms.t.value = t.grB.texture; pass(rays, t.grA); }
     }
     bright.uniforms.t.value = t.rt.texture;
+    bright.uniforms.px.value.set(1 / W, 1 / H);
     pass(bright, t.b1);
     blurTwice(t.b1, t.b2, W / 4, H / 4, 1, 2);
     copy.uniforms.t.value = t.b1.texture;
+    copy.uniforms.px.value.set(4 / W, 4 / H);
     pass(copy, t.c1);
     blurTwice(t.c1, t.c2, W / 16, H / 16, 1, 3);
     pass(comp, null);

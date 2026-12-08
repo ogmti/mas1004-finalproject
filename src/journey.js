@@ -15,13 +15,14 @@ const LINE_IN = [4.5, 6]; // 판정선이 나타나는 곡 시각(카운트다�
 
 // 곡 진행률 p에 따른 장면(결정 M: 완전한 밤까지). 사이는 부드럽게 섞는다.
 // sky: 사진 뒤에 까는 하늘 그라데이션(photos.js) / hemiSky·hemiGround: 하늘빛 색 / sunY: 해의 높이
+// (해는 처음부터 조금 낮게, 더 빨리 산 뒤로 진다: 초반 빛이 너무 강하다는 사용자 의견, 2026-12-08)
 // mountains: 먼 산, 가까운 산, 들판 너머 언덕 / car: 차 안 밝기 / stars: 별 밝기 / 하늘과 빛의 나머지는 아래 LOOKS
 const SCENES = [
   { p: 0, name: '늦은 오후', sky: ['#7fa3b5', '#c9c3b0', '#f3cfa0', '#f2b583', '#f2b583'],
-    hemiSky: '#ffe8cc', hemiGround: '#8a6a50', sunY: 72,
+    hemiSky: '#ffe8cc', hemiGround: '#8a6a50', sunY: 64,
     cloud: '#fbe3c8', mountains: ['#b58f86', '#a08468', '#9a8a4c'], car: 1, stars: 0 },
   { p: 0.45, name: '노을', sky: ['#6d86a8', '#c9a294', '#f2a679', '#ec9263', '#ec9263'],
-    hemiSky: '#ffd2a6', hemiGround: '#7d5a48', sunY: 30,
+    hemiSky: '#ffd2a6', hemiGround: '#7d5a48', sunY: 16,
     cloud: '#f5c2a0', mountains: ['#a87a7c', '#93705e', '#8a7c48'], car: 0.95, stars: 0 },
   { p: 0.8, name: '해 질 녘', sky: ['#47507e', '#7e6a92', '#cf8484', '#c47a74', '#c47a74'],
     hemiSky: '#c49cb4', hemiGround: '#54404a', sunY: -30,

@@ -38,7 +38,7 @@ const LIGHT = 0xffe6a8;
 const GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.35, depthWrite: false });
 // 노트가 된 물체의 굵은 윤곽선. 두께는 거리에 비례해 화면에서 비슷한 굵기로 보인다.
 const OUTLINE_COLOR = 0xfff1c9;
-const OUTLINE = 0.011; // 거리 1당 두께
+const OUTLINE = 0.0085; // 거리 1당 두께(0.011에서 조금 줄임, 2026-12-08 사용자 의견)
 const HULL = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
 const FLAT = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.DoubleSide });
 
