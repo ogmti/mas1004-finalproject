@@ -23,6 +23,10 @@ export async function loadSong(url, onProgress = () => {}) {
   const master = new GainNode(ctx);
   master.connect(ctx.destination);
   ctx.master = master;
+  // 신호에 선 동안 곡만 물속처럼 먹먹하게(9단계). 맞힘 소리, 빗소리, 바람 소리는 이 필터를 지나지 않는다.
+  const muffle = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 20000, Q: 0.7 });
+  muffle.connect(master);
+  let muffled = 0;
 
   let source = null;
   let startAt = 0; // 곡의 0초에 해당하는 ctx.currentTime
@@ -41,6 +45,12 @@ export async function loadSong(url, onProgress = () => {}) {
     buffer,
     onEnd: null,
     get state() { return state; },
+    // v: 0(그대로) ~ 1(물속, 약 400Hz까지만)
+    muffle(v) {
+      if (Math.abs(v - muffled) < 0.002) return;
+      muffled = v;
+      muffle.frequency.setTargetAtTime(20000 * (400 / 20000) ** v, ctx.currentTime, 0.03);
+    },
     get source() { return source; },
     get startAt() { return startAt; },
     get latency() { return latency; },
@@ -61,7 +71,7 @@ export async function loadSong(url, onProgress = () => {}) {
       }
       readLatency();
       source = new AudioBufferSourceNode(ctx, { buffer });
-      source.connect(master);
+      source.connect(muffle);
       source.onended = () => {
         source = null;
         state = 'idle';

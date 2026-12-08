@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { SKY_KEYS } from './look.js';
 import { rainyColor, rainyLook, rainySun } from './weather.js';
+import { findRests } from './rest.js';
 
 // 한 곡 동안의 여행: 출발할 때 곡 정보와 카운트다운, 오후에서 밤까지 바뀌는 하늘, 집 앞에 멈추는 도착.
 // 모두 곡의 시각(초)만 따르므로 일시정지하면 함께 멈춘다. 노트와 판정에는 손대지 않는다.
+// 9단계 신호등: 첫 쉬는 구간에서 서서히 서고(SLOW), 잠깐 서 있다가(WAIT), 출발해 덜 간 거리를 다음 노트 전에 메운다.
+// 물체 간격이 7m, 22m, 120m로 달라 멈춘 거리를 간격의 배수로 맞출 수 없어서, 사용자 결정: "출발 후 따라잡기".
+const SLOW = 1.5; // 서는 데 걸리는 시간(초)
+const WAIT = 1.4; // 서 있는 시간(초)
+const MIN_GO = 4; // 따라잡을 시간이 이보다 짧으면 멈추지 않는다
 const STOP = 4; // 마지막 판정이 끝난 뒤 차가 멈추기까지 걸리는 시간(초)
 const LAST_JUDGE = 0.16; // 마지막 노트 끝에서 판정이 끝나기까지(판정 창 ok, judge.js)
 const CARD_UNTIL = 5; // 곡 정보 카드가 보이는 곡 시각(초). 그 뒤 CARD_FADE 동안 사라진다.
@@ -157,11 +163,38 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   let said = 0; // 도착 대사를 몇 번 했는지
   let awake = false; // 두 번째 대사를 할지
   let shownSky = '';
+  let haltAt = null; // 차가 신호에 서 있는 풍경 시각(signal.js)
   let forced = null; // 개발용: 곡 시각 대신 이 진행률의 하늘을 그린다
   const log = { counts: [] }; // 개발용: 카운트다운 숫자가 바뀐 곡 시각
 
+  // 신호에 서는 구간. 첫 쉬는 구간(rest.js) 하나만, 따라잡을 시간이 넉넉할 때.
+  const rest = findRests(notes.playable)[0];
+  const halt = rest && rest.to - rest.from - SLOW - WAIT >= MIN_GO
+    ? { from: rest.from, go: rest.from + SLOW + WAIT, to: rest.to } : null;
+  const GO = halt ? halt.to - halt.go : 1;
+  const LOSS = SLOW / 2 + WAIT; // 서고 서 있는 동안 덜 간 거리(초)
+  const BOOST = 1 + (2 * LOSS) / GO; // 출발 뒤 속도 = 부드러운 출발 + BOOST·sin²(πu): 다 달리면 덜 간 거리를 메운다
+  const sm = (u) => u * u * (3 - 2 * u);
+  // 신호 때문에 덜 간 거리(초). 구간 밖에서는 0이다.
+  function lag(s) {
+    if (!halt || s <= halt.from || s >= halt.to) return 0;
+    if (s < halt.from + SLOW) { const u = (s - halt.from) / SLOW; return SLOW * (u ** 3 - u ** 4 / 2); }
+    if (s < halt.go) return SLOW / 2 + (s - halt.from - SLOW);
+    const u = (s - halt.go) / GO;
+    return LOSS + GO * (u - (u ** 3 - u ** 4 / 2) - BOOST * (u / 2 - Math.sin(2 * Math.PI * u) / (4 * Math.PI)));
+  }
+  // 신호에 선 정도(0 달림 ~ 1 섬): 물속 소리, 신호등 불빛에 쓴다.
+  function halted(s) {
+    if (!halt || s <= halt.from || s >= halt.to) return 0;
+    if (s < halt.from + SLOW) return sm((s - halt.from) / SLOW);
+    if (s < halt.go) return 1;
+    return 1 - sm(Math.min(1, (s - halt.go) / 1.2));
+  }
+
   // 차가 달린 거리(초 단위, 속도 1로 달린 시간). 멈추기 시작하면 속도가 1에서 0으로 부드럽게 준다.
-  function dist(s) {
+  // 신호에 선 동안 덜 간 거리(lag)를 뺀다.
+  const dist = (s) => travel(s) - lag(s);
+  function travel(s) {
     if (s <= arrive) return s;
     const u = Math.min((s - arrive) / STOP, 1);
     return arrive + STOP * (u - u ** 3 + u ** 4 / 2); // 속도 1 - (3u² - 2u³)의 적분
@@ -200,8 +233,9 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   }
 
   return {
-    arrive, stopAt, counts, log, dist, speed, duration,
+    arrive, stopAt, counts, log, dist, speed, duration, halt, halted,
     get said() { return said; },
+    get haltAt() { return haltAt; },
 
     // 곡이 출발할 때. 지금 풍경 시각(time)과 곡 시각(s)으로 차가 멈출 풍경 시각을 정해 집을 세워 둔다.
     start(s, time) {
@@ -211,12 +245,14 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
       awake = false;
       log.counts.length = 0;
       scenery.setHome(time + dist(stopAt) - dist(s));
+      haltAt = halt ? time + dist(halt.from + SLOW) - dist(s) : null;
     },
     // 다시 출발하기 전, 곡을 고르기 전: 오후로 돌아가고 집을 치운다.
     reset() {
       ticks.forEach((o) => o.stop());
       ticks = [];
       scenery.setHome(null);
+      haltAt = null;
       hide();
       daylight(0);
     },

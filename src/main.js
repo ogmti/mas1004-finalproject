@@ -5,6 +5,7 @@ import { drawCar } from './car.js';
 import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
+import { createSignal } from './signal.js';
 import { createJudge } from './judge.js';
 import { createFeedback } from './feedback.js';
 import { createDaylight, createJourney, parseSource, setWeather } from './journey.js';
@@ -44,7 +45,9 @@ renderer.autoClear = false;
 
 const FOV = 40;
 const scene = new THREE.Scene();
+let signal = null; // 9단계 신호등(카메라를 만든 뒤에 만든다)
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 1500);
+signal = createSignal(scene, camera, document.getElementById('signal-glow'));
 // 창밖을 정면이 아니라 차의 앞쪽(왼쪽)으로 비스듬히 본다. 길이 왼쪽 먼 곳으로 모인다.
 camera.position.set(0, 2.2, 0);
 camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에서 42% 높이에 온다.
@@ -317,11 +320,16 @@ renderer.setAnimationLoop((now) => {
   }
   last = now;
   scenery.update(time);
+  // 신호등: 달리는 동안만. 초록불은 출발하기 조금 전에 켜진다.
+  if (journey && (state === 'playing' || state === 'paused' || coasting)) {
+    signal.update(time, journey.haltAt, journey.halt && songTime >= journey.halt.go - 0.3 ? 'green' : 'red', journey.halted(songTime));
+  } else signal?.hide();
   weather.update(state === 'paused' ? 0 : step, DRIVE * (time - before));
   if (state === 'playing') judge.update(songTime * 1000);
   if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
     journey.update(songTime, goodRun);
+    song.muffle(state === 'paused' ? 0 : journey.halted(songTime));
     carProgress(songTime / song.buffer.duration);
     // 창문을 내리면 유리에 비친 판정선도 그만큼 옅어진다.
     elements.line.style.opacity *= rest.update(songTime, state === 'playing');
