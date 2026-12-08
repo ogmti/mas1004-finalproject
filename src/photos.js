@@ -104,7 +104,7 @@ export function createPhotos({ view, sky, flash, ctx }) {
       const src = new AudioBufferSourceNode(ctx, { buffer });
       const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: f, Q: 1.2 });
       const gain = new GainNode(ctx, { gain: 0.35 });
-      src.connect(band).connect(gain).connect(ctx.destination);
+      src.connect(band).connect(gain).connect(ctx.master ?? ctx.destination);
       src.start(now + at);
     }
   }

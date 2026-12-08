@@ -503,6 +503,9 @@ function grain(geo) {
   return geo;
 }
 
+const SHADOW = { left: -90, right: 90, top: 90, bottom: -90 }; // 그림자 지도가 덮는 범위(빛에서 본 m)
+const lockCam = new THREE.OrthographicCamera(); // three.js가 그림자 카메라를 돌리는 방식과 같게(카메라의 lookAt)
+
 export function createScenery(scene) {
   scene.fog = new THREE.Fog(0xf0bd8c, 60, 750);
   const hemi = new THREE.HemisphereLight(0xffe8cc, 0x8a6a50, 1.85);
@@ -517,10 +520,12 @@ export function createScenery(scene) {
     sunLight.position.copy(target).add(new THREE.Vector3(-35, 25, -55).normalize().multiplyScalar(200));
     scene.add(sunLight.target);
     sunLight.castShadow = true;
-    // 그림자 지도를 넓은 범위에 펴서 가장자리가 조금 덜 선명하게(plan.md 결정 10). 휴대폰은 더 작게.
+    // 그림자 지도를 넓은 범위에 펴서 가장자리가 조금 덜 선명하게(plan.md 결정 10).
+    // 낮은 화질도 같은 크기로 둔다. 1024로 줄이면 한 칸이 18cm라 창 바로 앞 도로의 나무 그림자가
+    // 얼룩처럼 뭉개지고 프레임마다 모양이 바뀌었다(2026-12-08 사용자 화면 녹화). 칸은 lockShadow가 물체와 함께 민다.
     // 해의 방향은 시간마다 journey.js가 바꾼다(SCENES의 dir).
-    sunLight.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048);
-    Object.assign(sunLight.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 500 });
+    sunLight.shadow.mapSize.set(2048, 2048);
+    Object.assign(sunLight.shadow.camera, { ...SHADOW, near: 1, far: 500 });
     sunLight.shadow.camera.updateProjectionMatrix();
     sunLight.shadow.bias = -0.0004;
     sunLight.shadow.normalBias = 0.04;
@@ -852,6 +857,24 @@ export function createScenery(scene) {
     },
     get rowShift() { return rowShift; },
     home: homeObject,
+    // 그림자 칸을 물체와 함께 민다. 모든 물체는 같은 빠르기(DRIVE)로 움직이므로, 그림자 지도의 범위를 물체가 움직인 거리만큼
+    // (칸보다 작은 나머지만) 옮기면 물체가 늘 칸의 같은 자리에 걸린다. 예전에는 한 프레임에 11.7cm씩 움직여 칸(8.8cm)에
+    // 걸치는 자리가 매번 달라졌고, 굵기 16cm인 전봇대의 그림자 폭이 1칸과 2칸 사이를 오가 미세하게 흔들렸다(2026-12-08 사용자).
+    // 해의 방향을 정한 뒤, 그리기 바로 전에 부른다(main.js).
+    lockShadow() {
+      const sc = sunLight.shadow.camera;
+      lockCam.position.copy(sunLight.position);
+      lockCam.lookAt(sunLight.target.position);
+      lockCam.updateMatrixWorld(true);
+      const e = lockCam.matrixWorld.elements; // 0~2: 그림자 지도의 가로 방향, 4~6: 세로 방향(세계 좌표)
+      const move = DRIVE * now; // 물체가 +x로 움직인 거리
+      const size = sunLight.shadow.mapSize.x;
+      const tx = (SHADOW.right - SHADOW.left) / size, ty = (SHADOW.top - SHADOW.bottom) / size;
+      const dx = move * e[0], dy = move * e[4];
+      const fx = dx - tx * Math.floor(dx / tx), fy = dy - ty * Math.floor(dy / ty);
+      Object.assign(sc, { left: SHADOW.left + fx, right: SHADOW.right + fx, bottom: SHADOW.bottom + fy, top: SHADOW.top + fy });
+      sc.updateProjectionMatrix();
+    },
     // 하루의 시간에 따라 바꾸는 것(journey.js)
     sky: { fog: scene.fog, hemi, sunLight, sun, stars, clouds: CLOUD_MAT, mountains: mountainMats, windows },
   };

@@ -63,7 +63,7 @@ export function createFeedback({ canvas, bubble, ctx }) {
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(0.07, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(ctx.master ?? ctx.destination);
     osc.start(now);
     osc.stop(now + 0.25);
   }

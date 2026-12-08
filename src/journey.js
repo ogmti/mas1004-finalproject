@@ -162,7 +162,7 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
     gain.gain.setValueAtTime(0, when);
     gain.gain.linearRampToValueAtTime(0.05, when + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(ctx.master ?? ctx.destination);
     osc.start(when);
     osc.stop(when + 0.08);
     return osc;

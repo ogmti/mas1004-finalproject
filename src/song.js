@@ -4,12 +4,17 @@ export async function loadSong(url) {
   if (!res.ok) throw new Error(`음악 파일을 열 수 없습니다(${res.status}): ${decodeURI(url)}`);
   const ctx = new AudioContext();
   const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+  // 모든 소리(음악, 효과음)가 지나는 음량 단추(5단계). 다른 모듈은 ctx.master에 연결한다.
+  const master = new GainNode(ctx);
+  master.connect(ctx.destination);
+  ctx.master = master;
 
   let source = null;
   let startAt = 0; // 곡의 0초에 해당하는 ctx.currentTime
   let state = 'idle'; // idle → playing ⇄ paused → idle
   let shown = 0; // 마지막으로 알려 준 시각(초)
   let latency = 0; // 소리가 스피커로 나오기까지 걸리는 시간
+  let delay = 0; // 박자 맞추기(5단계)로 잰 추가 지연(초). 브라우저가 모르는 블루투스 지연 등. 클수록 노트도 늦게 온다.
 
   function readLatency() {
     const l = ctx.outputLatency || ctx.baseLatency || 0;
@@ -24,6 +29,10 @@ export async function loadSong(url) {
     get source() { return source; },
     get startAt() { return startAt; },
     get latency() { return latency; },
+    get delay() { return delay; },
+    set delay(s) { delay = s; },
+    // 음량 0~1. 귀에 고르게 들리도록 제곱해서 쓴다.
+    set volume(v) { master.gain.value = v * v; },
 
     // lead초 뒤에 곡이 시작된다. 그동안 시각은 음수다. offset: 곡의 이 초부터 튼다(개발용).
     async play(lead, offset = 0) {
@@ -37,14 +46,14 @@ export async function loadSong(url) {
       }
       readLatency();
       source = new AudioBufferSourceNode(ctx, { buffer });
-      source.connect(ctx.destination);
+      source.connect(master);
       source.onended = () => {
         source = null;
         state = 'idle';
         song.onEnd?.();
       };
       startAt = ctx.currentTime + lead - offset;
-      shown = offset - lead - latency;
+      shown = offset - lead - latency - delay;
       source.start(startAt + offset, offset);
       state = 'playing';
     },
@@ -66,7 +75,7 @@ export async function loadSong(url) {
     time() {
       if (state === 'playing') {
         readLatency();
-        shown = Math.max(shown, ctx.currentTime - startAt - latency);
+        shown = Math.max(shown, ctx.currentTime - startAt - latency - delay);
       }
       return shown;
     },

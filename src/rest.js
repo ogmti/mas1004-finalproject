@@ -56,7 +56,7 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
       const src = new AudioBufferSourceNode(ctx, { buffer: noise(ctx, 2, false), loop: true });
       const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 700, Q: 0.4 });
       const gain = new GainNode(ctx, { gain: 0 });
-      src.connect(low).connect(gain).connect(ctx.destination);
+      src.connect(low).connect(gain).connect(ctx.master ?? ctx.destination);
       src.start();
       wind = { src, gain };
     }
@@ -77,7 +77,7 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(0.5, now + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    src.connect(band).connect(gain).connect(ctx.destination);
+    src.connect(band).connect(gain).connect(ctx.master ?? ctx.destination);
     src.start(now);
   }
 

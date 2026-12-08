@@ -12,6 +12,7 @@ import { createLook } from './look.js';
 import { LOW } from './quality.js';
 import { createRest } from './rest.js';
 import { createPhotos, MAX as MAX_PHOTOS } from './photos.js';
+import { createSettings } from './settings.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -59,6 +60,7 @@ let feedback = null;
 let journey = null;
 let rest = null; // 긴 쉬는 구간의 사진 찍기, 과자 먹기
 let photos = null; // 창밖 사진과 도착 엽서
+let settings = null; // 차 내부 설정(음량, 박자 보정, 화질)
 let photoRect = { x: 0, y: 0, w: 1, h: 1 }; // 사진에 담을 창밖 영역(CSS px)
 let coasting = false; // 음악이 끝났지만 차가 아직 멈추는 중이거나 도착 대사를 하는 중
 let parked = false; // 집 앞에 멈춰 있다(다시 출발할 때까지 풍경이 움직이지 않는다)
@@ -146,6 +148,7 @@ async function go() {
     return;
   }
   menu.hidden = true;
+  settingsBox.hidden = true;
 }
 
 function fail(e) {
@@ -153,6 +156,17 @@ function fail(e) {
   showMenu('시작할 수 없어요', e.message);
   button.disabled = true;
 }
+
+// 차 내부 설정 단추(5단계): 달리는 중이면 멈추고 설정 창을 연다. 메뉴가 떠 있으면 설정 창만 열고 닫는다.
+const gear = document.getElementById('gear');
+const settingsBox = document.getElementById('settings');
+gear.addEventListener('click', () => {
+  gear.blur(); // 눌린 채로 두면 스페이스 키가 이 단추를 다시 누른다
+  if (!settings) return;
+  const wasPlaying = song?.state === 'playing';
+  if (wasPlaying) pause();
+  if (!menu.hidden) settingsBox.hidden = wasPlaying ? false : !settingsBox.hidden;
+});
 
 button.addEventListener('click', () => {
   button.blur();
@@ -179,7 +193,7 @@ addEventListener('pointermove', (e) => {
 // 손가락마다 따로 센다(두 손가락으로 동시에 두 노트를 칠 수 있다).
 const finger = (e) => `pointer:${e.pointerId}`;
 addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !playing() || e.target.closest?.('#rest')) return; // 쉬는 구간 버튼은 판정하지 않는다
+  if (e.button !== 0 || !playing() || e.target.closest?.('#rest, #gear')) return; // 쉬는 구간 버튼과 설정 단추는 판정하지 않는다
   // 과자 봉지가 나와 있으면 노트 대신 과자를 먹는다.
   if (rest.eating()) return rest.eat();
   judge.press(finger(e), eventTime(e), e.clientX, e.clientY);
@@ -238,6 +252,7 @@ renderer.setAnimationLoop((now) => {
     parked = true;
     showResult();
   }
+  scenery.lockShadow(); // 그림자 칸을 물체와 함께 민다(전봇대 그림자 흔들림)
   look.render(notes?.overlay);
   // 사진은 풍경을 그린 바로 뒤에 찍어야 캔버스가 비어 있지 않다.
   photos?.grab(photoRect, renderer.getPixelRatio());
@@ -363,6 +378,7 @@ async function load() {
   });
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
+  settings = createSettings(settingsBox, song);
   feedback = createFeedback({ canvas: prints, bubble: nag, ctx: song.ctx });
   judge = createJudge(notes, {
     // 판정 글자는 그 순간 노트(끄는 노트는 점)의 고리 바로 위에 뜬다.
