@@ -26,20 +26,22 @@
   #result { margin: 0; padding: 8px 16px; color: #6b5443; background: #f7f0deee; border-radius: 6px;
     font-size: 16px; text-align: center; line-height: 1.5; }
   #result[hidden] { display: none; }
+  /* 글꼴(6-1단계 3번): 제목과 큰 글자는 고운바탕 Bold(SIL OFL 1.1, fonts/OFL.txt. 게임에 쓰는 글자만 남긴 파일), 작은 글자는 둥근 고딕 */
+  @font-face { font-family: "Gowun Batang"; src: url("fonts/GowunBatang-Bold-subset.woff") format("woff"); font-weight: 400 900; font-display: swap; }
   /* 메뉴(6단계): 달리는 풍경 위에 큰 제목과 글자 메뉴. 상자 없이 글자에 은은한 그늘만 준다. */
   #menu { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 12px;
     align-items: center; justify-content: center; font-family: ui-rounded, "SF Pro Rounded", system-ui, "Apple SD Gothic Neo", sans-serif;
     background: radial-gradient(ellipse at 50% 45%, #2a1e1a55, transparent 70%); }
   #menu[hidden] { display: none; }
   #title { margin: 0 0 1.2vh; text-align: center; color: #fffaf0; pointer-events: none;
-    font: 700 clamp(40px, 8.4vw, 104px)/1 ui-serif, Georgia, "Apple SD Gothic Neo", serif; letter-spacing: 0.01em;
+    font: 700 clamp(40px, 8.4vw, 104px)/1 "Gowun Batang", ui-serif, Georgia, serif; letter-spacing: 0.01em;
     text-shadow: 0 2px 6px #3a2c2688, 0 6px 40px #3a2c2666; }
   #title[hidden], #heading[hidden], #message[hidden] { display: none; }
-  #heading { margin: 0 0 4px; color: #fffaf0; font-size: clamp(18px, 2.2vw, 26px); font-weight: 700; text-shadow: 0 2px 10px #3a2c26aa; }
+  #heading { margin: 0 0 4px; color: #fffaf0; font: 700 clamp(20px, 2.5vw, 30px) "Gowun Batang", ui-serif, serif; text-shadow: 0 2px 10px #3a2c26aa; }
   /* 도착 화면(6-1단계, 사용자 결정): 다시 출발하기 / 처음 화면으로를 크게, 집에 관한 문장과 출처는 아래에 작게 */
   #menu.arrived #items button { font-size: clamp(24px, 3.2vw, 38px); padding: 8px 30px; }
   #quote { margin: 10px 0 0; text-align: center; color: #fffaf0; text-shadow: 0 2px 8px #3a2c26cc; pointer-events: none;
-    font: 500 clamp(15px, 1.7vw, 19px)/1.4 ui-serif, Georgia, "Apple SD Gothic Neo", serif; opacity: 0.92; }
+    font: 500 clamp(15px, 1.7vw, 19px)/1.4 "Gowun Batang", ui-serif, Georgia, serif; opacity: 0.92; }
   #quote small { display: block; margin-top: 2px; font: 500 12px ui-rounded, system-ui, sans-serif; opacity: 0.8; letter-spacing: 0.03em; }
   #quote[hidden] { display: none; }
   #items { display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -55,7 +57,7 @@
   #card { position: fixed; left: 50%; top: 42%; translate: -50% -50%; width: max-content; max-width: 86vw; text-align: center;
     padding: 0; font-family: system-ui, sans-serif; color: #fbe9cb; pointer-events: none;
     text-shadow: 0 2px 4px #4a3a32cc, 0 4px 28px #4a3a32aa; }
-  #card b { display: block; font: 600 clamp(30px, 6.4vw, 72px)/1.1 ui-serif, Georgia, "Apple SD Gothic Neo", serif;
+  #card b { display: block; font: 600 clamp(30px, 6.4vw, 72px)/1.1 "Gowun Batang", ui-serif, Georgia, serif;
     letter-spacing: 0.01em; margin-bottom: 0.32em; -webkit-text-stroke: 1px #4a3a3266; paint-order: stroke fill; }
   #card span { display: block; font-size: clamp(14px, 1.8vw, 19px); line-height: 1.6; opacity: 0.95; }
   /* 글자 뒤 테두리 없는 은은한 그늘(풍경 위에서도 읽히게) */
@@ -142,7 +144,7 @@
   /* 위쪽의 구멍(뒤 풍경 색이 비치는 듯한 어두운 반원) */
   #settings::before { content: ''; position: absolute; left: 22px; right: 22px; top: 12px; height: 20px;
     background: radial-gradient(circle at 50% 30%, #3e322b 0 8px, #6d5a4c 9px, transparent 10px) 0 0 / calc((100% + 0px) / 8) 20px repeat-x; opacity: 0.9; }
-  #settings h2 { margin: 0 0 10px; text-align: center; font-size: 24px; letter-spacing: 0.08em; color: #6b5443; }
+  #settings h2 { margin: 0 0 10px; text-align: center; font: 700 26px "Gowun Batang", ui-serif, serif; letter-spacing: 0.08em; color: #6b5443; }
   #settings .back { position: absolute; left: 14px; top: 40px; border: 0 !important; background: none !important; font-size: 26px !important;
     padding: 0 8px !important; color: #8a7360 !important; line-height: 1; }
   #settings .row { display: flex; align-items: center; gap: 10px; padding: 12px 2px; border-bottom: 2px solid #e3d6b8; }
