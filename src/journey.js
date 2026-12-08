@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SKY_KEYS } from './look.js';
-import { rainyColor, rainyLook } from './weather.js';
+import { rainyColor, rainyLook, rainySun } from './weather.js';
 
 // 한 곡 동안의 여행: 출발할 때 곡 정보와 카운트다운, 오후에서 밤까지 바뀌는 하늘, 집 앞에 멈추는 도착.
 // 모두 곡의 시각(초)만 따르므로 일시정지하면 함께 멈춘다. 노트와 판정에는 손대지 않는다.
@@ -99,6 +99,7 @@ export function createDaylight(scenery, look) {
     col('hemiGround', hemi.groundColor);
     hemi.intensity = mixed.hemi;
     sunLight.color.lerpColors(A.sunColor, B.sunColor, u);
+    if (weather === 'rain') rainySun(sunLight.color);
     sunLight.intensity = mixed.sun;
     dir.set(...A.dir.map((x, i) => x + (B.dir[i] - x) * u)).normalize();
     sunLight.position.copy(sunLight.target.position).addScaledVector(dir, 250);
@@ -121,7 +122,8 @@ export function createDaylight(scenery, look) {
     stars.material.opacity = weather === 'rain' ? 0 : num('stars'); // 비 오는 밤엔 별이 구름에 가린다
     stars.visible = stars.material.opacity > 0.01;
     for (const w of windows) {
-      const on = smooth(clamp01((p - w.on) / 0.05));
+      // 비 오는 날엔 처음부터 집 창문에 불이 켜져 있다(6-1단계 8번, 사용자 결정)
+      const on = weather === 'rain' ? 1 : smooth(clamp01((p - w.on) / 0.05));
       w.material.emissiveIntensity = on;
       for (const [light, max] of w.light ?? []) light.intensity = on * max;
       for (const [sprite, max] of w.glow ?? []) sprite.material.opacity = on * max;

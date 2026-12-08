@@ -15,23 +15,26 @@ function overcast(color, amount, dim = 1) {
 
 // journey.js가 섞은 하늘과 빛(mixed)을 비 오는 날로 바꾼다.
 export function rainyLook(o) {
-  for (const key of ['zen', 'hor', 'ground', 'cLit', 'cShade']) overcast(o.sky[key], 0.78, 0.82);
+  // 6-1단계 8번(사용자: 풍경이 너무 흐려서 안 예쁨): 회색을 덜 섞고, 안개를 덜 당기고, 풀과 나무 색을 살린다.
+  for (const key of ['zen', 'hor', 'ground', 'cLit', 'cShade']) overcast(o.sky[key], 0.62, 0.9);
   o.sky.glow.multiplyScalar(0.12);
   o.sky.sunCol.setRGB(0, 0, 0); // 해가 보이지 않는다
-  o.cov = 0.02; // 하늘 전체가 구름(셰이더에서 cov가 낮을수록 구름이 많다)
+  o.cov = 0.1; // 거의 다 구름이지만 밝고 어두운 결이 보이게(셰이더에서 cov가 낮을수록 구름이 많다)
   o.k *= 0.85;
   o.env *= 1.15;
   o.hemi *= 1.35;
   o.sun *= 0.22;
-  o.fogNear *= 0.35;
-  o.fogFar *= 0.3;
-  o.exposure *= 0.97;
+  o.fogNear *= 0.6;
+  o.fogFar *= 0.55;
+  o.exposure *= 1.04;
   o.bloom *= 0.8;
   o.rayK = 0;
-  o.sat *= 0.78;
+  o.sat *= 0.94;
   o.vig += 0.05;
 }
 export const rainyColor = (color) => overcast(color, 0.7, 0.85);
+// 비 오는 날의 햇빛: 노을빛(주황, 붉은색)이 젖은 도로에 붉은 띠로 비치지 않게 흐린 하늘빛으로
+export const rainySun = (color) => overcast(color, 0.9, 1);
 
 // 창밖 빗줄기: 카메라 앞 상자 안을 떨어지는 짧은 선. 차가 달리면 뒤(+x)로 비스듬히 흐른다.
 const FALL = 9; // m/s

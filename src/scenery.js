@@ -880,7 +880,7 @@ export function createScenery(scene) {
     // 비 오는 날의 젖은 도로: 조금 어둡고 매끈해서 하늘빛이 비친다(weather.js).
     setWet(wet) {
       road.material.color.copy(dryRoad.color).multiplyScalar(wet ? 0.72 : 1);
-      road.material.roughness = wet ? 0.32 : dryRoad.roughness;
+      road.material.roughness = wet ? 0.5 : dryRoad.roughness; // 0.32는 햇빛이 날카로운 띠로 비쳤다
     },
     // 하루의 시간에 따라 바꾸는 것(journey.js)
     sky: { fog: scene.fog, hemi, sunLight, sun, stars, clouds: CLOUD_MAT, mountains: mountainMats, windows },
