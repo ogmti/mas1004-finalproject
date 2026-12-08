@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SKY_KEYS } from './look.js';
+import { rainyColor, rainyLook } from './weather.js';
 
 // 한 곡 동안의 여행: 출발할 때 곡 정보와 카운트다운, 오후에서 밤까지 바뀌는 하늘, 집 앞에 멈추는 도착.
 // 모두 곡의 시각(초)만 따르므로 일시정지하면 함께 멈춘다. 노트와 판정에는 손대지 않는다.
@@ -61,6 +62,10 @@ const LOOKS = [
     exposure: 1.6, th: 1.4, bloom: 0.3, rayK: 0, sat: 1.0, aoK: 0.6, vig: 0.18 },
 ].map((l) => ({ ...l, sky: Object.fromEntries(SKY_KEYS.map((k) => [k, new THREE.Color(l.sky[k])])), sunColor: new THREE.Color(l.sunColor) }));
 SCENES.forEach((s, i) => { s.look = LOOKS[i]; });
+// 지금 날씨(weather.js). 하늘과 빛을 섞은 뒤 비 오는 날이면 흐리게 바꾼다.
+let weather = 'clear';
+export function setWeather(w) { weather = w; }
+
 const LOOK_NUMS = ['cov', 'k', 'env', 'hemi', 'sun', 'fogK', 'fogNear', 'fogFar', 'exposure', 'th', 'bloom', 'rayK', 'sat', 'aoK', 'vig'];
 const MOUNTAIN_HAZE = [0.45, 0.3, 0.12]; // 먼 산일수록 지평선 색에 더 묻힌다
 
@@ -89,6 +94,7 @@ export function createDaylight(scenery, look) {
     const A = a.look, B = b.look;
     for (const key of SKY_KEYS) mixed.sky[key].lerpColors(A.sky[key], B.sky[key], u);
     for (const key of LOOK_NUMS) mixed[key] = A[key] + (B[key] - A[key]) * u;
+    if (weather === 'rain') rainyLook(mixed);
     col('hemiSky', hemi.color);
     col('hemiGround', hemi.groundColor);
     hemi.intensity = mixed.hemi;
@@ -104,9 +110,15 @@ export function createDaylight(scenery, look) {
     look.aimSun(sun.getWorldPosition(sunAt));
     look.set(mixed, p);
     col('cloud', clouds.color);
+    // 비 오는 날의 구름은 안개를 받지 않으므로 흐린 하늘(지평선 색)에 가깝게 맞춘다.
+    if (weather === 'rain') clouds.color.lerp(haze.copy(mixed.sky.hor).multiplyScalar(1.08), 0.8);
     haze.copy(mixed.sky.hor).multiplyScalar(0.85);
-    mountains.forEach((m, i) => m.color.lerpColors(a.mountains[i], b.mountains[i], u).lerp(haze, MOUNTAIN_HAZE[i] ?? 0.2));
-    stars.material.opacity = num('stars');
+    mountains.forEach((m, i) => {
+      m.color.lerpColors(a.mountains[i], b.mountains[i], u);
+      if (weather === 'rain') rainyColor(m.color);
+      m.color.lerp(haze, MOUNTAIN_HAZE[i] ?? 0.2);
+    });
+    stars.material.opacity = weather === 'rain' ? 0 : num('stars'); // 비 오는 밤엔 별이 구름에 가린다
     stars.visible = stars.material.opacity > 0.01;
     for (const w of windows) {
       const on = smooth(clamp01((p - w.on) / 0.05));
@@ -173,7 +185,7 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   const mix = new THREE.Color();
   function daylight(p) {
     const { a, b, u } = paint(p);
-    const css = `linear-gradient(${a.sky.map((c, i) => `#${mix.lerpColors(c, b.sky[i], u).getHexString()} ${SKY_STOPS[i]}%`).join(', ')})`;
+    const css = `linear-gradient(${a.sky.map((c, i) => { mix.lerpColors(c, b.sky[i], u); if (weather === 'rain') rainyColor(mix); return `#${mix.getHexString()} ${SKY_STOPS[i]}%`; }).join(', ')})`;
     if (css !== shownSky) sky.style.background = shownSky = css;
     car.style.filter = `brightness(${(a.car + (b.car - a.car) * u).toFixed(3)})`;
     return a.p === 0 && u === 0 ? a.name : u < 0.5 ? a.name : b.name;

@@ -561,9 +561,11 @@ export function createScenery(scene) {
     mesh.position.set(0, y, -(zNear + zFar) / 2);
     mesh.receiveShadow = true;
     scene.add(mesh);
+    return mesh;
   };
   plane(0x9c9a52, 5, 900, -0.15);
-  plane(0x75695f, ROAD.near, ROAD.far, -0.05);
+  const road = plane(0x75695f, ROAD.near, ROAD.far, -0.05);
+  const dryRoad = { color: road.material.color.clone(), roughness: road.material.roughness };
   // 도로 양쪽의 이어진 흰 선
   for (const z of [ROAD.lines[0], ROAD.lines[2]]) plane(0xd9cbb4, z - 0.08, z + 0.08, 0);
 
@@ -874,6 +876,11 @@ export function createScenery(scene) {
       const fx = dx - tx * Math.floor(dx / tx), fy = dy - ty * Math.floor(dy / ty);
       Object.assign(sc, { left: SHADOW.left + fx, right: SHADOW.right + fx, bottom: SHADOW.bottom + fy, top: SHADOW.top + fy });
       sc.updateProjectionMatrix();
+    },
+    // 비 오는 날의 젖은 도로: 조금 어둡고 매끈해서 하늘빛이 비친다(weather.js).
+    setWet(wet) {
+      road.material.color.copy(dryRoad.color).multiplyScalar(wet ? 0.72 : 1);
+      road.material.roughness = wet ? 0.32 : dryRoad.roughness;
     },
     // 하루의 시간에 따라 바꾸는 것(journey.js)
     sky: { fog: scene.fog, hemi, sunLight, sun, stars, clouds: CLOUD_MAT, mountains: mountainMats, windows },

@@ -7,12 +7,13 @@ import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createJudge } from './judge.js';
 import { closingLine, createFeedback } from './feedback.js';
-import { createDaylight, createJourney, parseSource } from './journey.js';
+import { createDaylight, createJourney, parseSource, setWeather } from './journey.js';
 import { createLook } from './look.js';
 import { LOW } from './quality.js';
 import { createRest } from './rest.js';
 import { createPhotos, MAX as MAX_PHOTOS } from './photos.js';
 import { createSettings } from './settings.js';
+import { createWeather, WEATHERS } from './weather.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -21,7 +22,6 @@ const canvas = document.getElementById('view');
 const rings = document.getElementById('rings');
 const car = document.getElementById('car');
 const menu = document.getElementById('menu');
-const button = document.getElementById('start');
 const message = document.getElementById('message');
 const info = document.getElementById('debug');
 const clock = document.getElementById('clock');
@@ -51,6 +51,8 @@ camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에
 const scenery = createScenery(scene);
 // 사실적인 하늘과 빛, 다듬기(look.js). 곡을 불러오기 전에도 늦은 오후의 하늘로 그린다.
 const look = createLook(renderer, scene, camera, { low: LOW });
+// 날씨(6단계): 창밖 빗줄기, 창 유리의 빗방울, 빗소리
+const weather = createWeather({ scene, canvas: document.getElementById('drops'), low: LOW });
 createDaylight(scenery, look)(0);
 
 let song = null;
@@ -77,6 +79,7 @@ function setGlass(v) {
   pane.querySelector('.fill').setAttribute('d', fill);
   pane.querySelector('.edge').setAttribute('d', edge);
   pane.style.visibility = v >= 1 ? 'hidden' : '';
+  weather.open = v; // 창문을 내리면 유리의 빗방울도 함께 내려간다
 }
 
 function resize() {
@@ -97,6 +100,7 @@ function resize() {
   // 창 유리는 창 윤곽 안에만 보인다(창문을 내리면 창 아래로 들어가 사라진다).
   document.getElementById('glass').style.clipPath = `polygon(${outline.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
   feedback?.resize(w, h, renderer.getPixelRatio());
+  weather.resize(w, h, renderer.getPixelRatio());
   if (notes) {
     notes.resize(outline, w, h, renderer.getPixelRatio());
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
@@ -105,78 +109,110 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-function showMenu(label, text) {
-  button.textContent = label;
-  message.textContent = text;
+// 메뉴(6단계): 처음 화면(제목, 플레이, 설정) → 날씨 고르기 → 출발. 멈춤, 도착, 설정 화면도 같은 자리에 나온다.
+const titleEl = document.getElementById('title');
+const heading = document.getElementById('heading');
+const items = document.getElementById('items');
+const settingsBox = document.getElementById('settings');
+let view = 'title', backTo = 'title';
+function showMenu(next, text = '') {
+  if (next === 'settings' && view !== 'settings') backTo = view;
+  view = next;
   menu.hidden = false;
+  menu.scrollTop = 0;
+  titleEl.hidden = next !== 'title';
+  settingsBox.hidden = next !== 'settings';
+  album.hidden = next !== 'arrived' || !photos?.shots.length;
+  resultBox.hidden = next !== 'arrived';
+  heading.textContent = { weather: '어떤 날 달릴까요?', pause: '잠시 멈췄어요', arrived: '도착했어요', error: '시작할 수 없어요' }[next] ?? '';
+  heading.hidden = !heading.textContent;
+  message.textContent = text;
+  message.hidden = !text;
+  const ready = !!song;
+  const list = {
+    title: [[ready ? '플레이' : '불러오는 중…', () => showMenu('weather'), !ready], ['설정', () => showMenu('settings'), !ready]],
+    weather: [
+      ...Object.entries(WEATHERS).map(([k, label]) => [label, () => go(k).catch(fail)]),
+      ['뒤로', () => showMenu(parked ? 'arrived' : 'title')],
+    ],
+    pause: [['이어서 달리기', () => resume().catch(fail)], ['설정', () => showMenu('settings')]],
+    arrived: [['다시 출발하기', () => showMenu('weather')], ['처음 화면으로', () => showMenu('title')]],
+  }[next] ?? [];
+  items.replaceChildren(...list.map(([label, act, off]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.disabled = !!off;
+    b.addEventListener('click', () => { b.blur(); act(); });
+    return b;
+  }));
 }
+settingsBox.querySelector('.back').addEventListener('click', () => showMenu(backTo));
 
 function pause() {
   if (song?.state !== 'playing') return;
   song.pause();
-  showMenu('이어서 달리기', '잠시 멈췄어요');
+  showMenu('pause');
 }
 
-async function go() {
-  if (!song || menu.hidden) return;
-  if (song.state === 'idle') {
-    // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다. 그 시간에 따라 물체 자리가 바뀌므로 몇 번 맞춰 본다.
-    let lead = 0.1;
-    for (let k = 0; k < 4; k++) {
-      notes.setPhase(DRIVE * (time + lead));
-      const need = notes.leadTime() + 0.3;
-      if (need <= lead) break;
-      lead = need;
-    }
-    parked = false;
-    journey.reset();
-    await song.play(lead, skip);
-    songTime = song.time();
-    // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
-    notes.setPhase(DRIVE * (time - songTime));
-    if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
-    judge.reset();
-    feedback.reset();
-    photos.reset();
-    album.hidden = true;
-    rest.reset();
-    journey.start(songTime, time);
-    resultBox.hidden = true;
-  } else if (song.state === 'paused') {
-    await song.resume();
-  } else {
-    return;
-  }
+async function resume() {
+  if (song?.state !== 'paused') return;
+  await song.resume();
   menu.hidden = true;
-  settingsBox.hidden = true;
+}
+
+// 고른 날씨로 출발한다.
+async function go(kind) {
+  if (!song || song.state !== 'idle') return;
+  setWeather(kind);
+  scenery.setWet(kind === 'rain');
+  weather.set(kind, song.ctx);
+  // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다. 그 시간에 따라 물체 자리가 바뀌므로 몇 번 맞춰 본다.
+  let lead = 0.1;
+  for (let k = 0; k < 4; k++) {
+    notes.setPhase(DRIVE * (time + lead));
+    const need = notes.leadTime() + 0.3;
+    if (need <= lead) break;
+    lead = need;
+  }
+  parked = false;
+  journey.reset();
+  await song.play(lead, skip);
+  songTime = song.time();
+  // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
+  notes.setPhase(DRIVE * (time - songTime));
+  if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
+  judge.reset();
+  feedback.reset();
+  photos.reset();
+  rest.reset();
+  journey.start(songTime, time);
+  menu.hidden = true;
 }
 
 function fail(e) {
   console.error(e);
-  showMenu('시작할 수 없어요', e.message);
-  button.disabled = true;
+  showMenu('error', e.message);
 }
 
-// 차 내부 설정 단추(5단계): 달리는 중이면 멈추고 설정 창을 연다. 메뉴가 떠 있으면 설정 창만 열고 닫는다.
+// 차 내부 설정 단추(5단계): 달리는 중이면 멈추고 설정 창을 연다. 메뉴가 떠 있으면 설정 창을 열고 닫는다.
 const gear = document.getElementById('gear');
-const settingsBox = document.getElementById('settings');
 gear.addEventListener('click', () => {
   gear.blur(); // 눌린 채로 두면 스페이스 키가 이 단추를 다시 누른다
   if (!settings) return;
-  const wasPlaying = song?.state === 'playing';
-  if (wasPlaying) pause();
-  if (!menu.hidden) settingsBox.hidden = wasPlaying ? false : !settingsBox.hidden;
+  if (song?.state === 'playing') {
+    pause();
+    showMenu('settings');
+  } else if (!menu.hidden) {
+    showMenu(view === 'settings' ? backTo : 'settings');
+  }
 });
 
-button.addEventListener('click', () => {
-  button.blur();
-  go().catch(fail);
-});
 addEventListener('keydown', (e) => {
-  if (e.repeat || e.target === button || (e.code !== 'Space' && e.code !== 'Escape')) return;
+  if (e.repeat || e.target.closest?.('#menu button') || (e.code !== 'Space' && e.code !== 'Escape')) return;
   e.preventDefault();
   if (song?.state === 'playing') pause();
-  else if (song?.state === 'paused') go().catch(fail);
+  else if (song?.state === 'paused') resume().catch(fail);
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause();
@@ -225,6 +261,7 @@ renderer.setAnimationLoop((now) => {
   const state = song?.state ?? 'idle';
   // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
   const step = Math.min(Math.max(now - last, 0), 100) / 1000;
+  const before = time;
   if (state === 'playing' || coasting) {
     // 달리는 동안은 풍경도 음악의 시각으로 움직인다. 마지막 판정 뒤에는 속도를 줄여 멈춘다(달린 거리).
     // 음악이 먼저 끝나도 차가 멈추고 도착 대사를 마칠 때까지 같은 빠르기로 시계를 이어 간다.
@@ -236,6 +273,7 @@ renderer.setAnimationLoop((now) => {
   }
   last = now;
   scenery.update(time);
+  weather.update(state === 'paused' ? 0 : step, DRIVE * (time - before));
   if (state === 'playing') judge.update(songTime * 1000);
   if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
@@ -299,8 +337,7 @@ function showResult() {
   clock.hidden = true;
   resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
   resultBox.style.whiteSpace = 'pre-line';
-  resultBox.hidden = false;
-  showMenu('다시 출발하기', '도착했어요');
+  showMenu('arrived');
   if (photos.shots.length) develop('film');
 }
 
@@ -420,7 +457,7 @@ async function load() {
     coasting = true;
   };
   resize();
-  button.disabled = false;
-  showMenu('출발하기', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤');
+  showMenu('title', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤');
 }
+showMenu('title', '잠시만 기다려 주세요');
 load().catch(fail);
