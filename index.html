@@ -34,10 +34,14 @@
   #title { margin: 0 0 1.2vh; text-align: center; color: #fffaf0; pointer-events: none;
     font: 700 clamp(40px, 8.4vw, 104px)/1 ui-serif, Georgia, "Apple SD Gothic Neo", serif; letter-spacing: 0.01em;
     text-shadow: 0 2px 6px #3a2c2688, 0 6px 40px #3a2c2666; }
-  #title small { display: block; margin-top: 0.45em; font: 600 clamp(14px, 1.7vw, 20px) ui-rounded, system-ui, sans-serif;
-    letter-spacing: 0.06em; opacity: 0.92; }
   #title[hidden], #heading[hidden], #message[hidden] { display: none; }
   #heading { margin: 0 0 4px; color: #fffaf0; font-size: clamp(18px, 2.2vw, 26px); font-weight: 700; text-shadow: 0 2px 10px #3a2c26aa; }
+  /* 도착 화면(6-1단계, 사용자 결정): 다시 출발하기 / 처음 화면으로를 크게, 집에 관한 문장과 출처는 아래에 작게 */
+  #menu.arrived #items button { font-size: clamp(24px, 3.2vw, 38px); padding: 8px 30px; }
+  #quote { margin: 10px 0 0; text-align: center; color: #fffaf0; text-shadow: 0 2px 8px #3a2c26cc; pointer-events: none;
+    font: 500 clamp(15px, 1.7vw, 19px)/1.4 ui-serif, Georgia, "Apple SD Gothic Neo", serif; opacity: 0.92; }
+  #quote small { display: block; margin-top: 2px; font: 500 12px ui-rounded, system-ui, sans-serif; opacity: 0.8; letter-spacing: 0.03em; }
+  #quote[hidden] { display: none; }
   #items { display: flex; flex-direction: column; align-items: center; gap: 2px; }
   #items button { position: relative; font: inherit; font-size: clamp(18px, 2.1vw, 24px); font-weight: 700; color: #fffaf0;
     background: none; border: 0; padding: 6px 26px; cursor: pointer; text-shadow: 0 2px 8px #3a2c26cc; letter-spacing: 0.02em; }
@@ -212,9 +216,10 @@
     <p id="set-quality-msg" class="hint" hidden>화질은 다시 불러와야 바뀌어요(처음부터 다시 시작해요). <button id="set-reload" type="button">지금 다시 불러오기</button></p>
   </section>
   <p id="result" hidden></p>
-  <h1 id="title">The Long Way Home<small>조수석 창밖 리듬게임</small></h1>
+  <h1 id="title">The Long Way Home</h1>
   <p id="heading" hidden></p>
   <nav id="items"></nav>
+  <p id="quote" hidden>“집만 한 곳은 없어.”<small>L. 프랭크 바움, 『오즈의 마법사』</small></p>
   <p id="message">잠시만 기다려 주세요</p>
 </div>
 <pre id="debug" hidden></pre>

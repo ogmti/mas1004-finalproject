@@ -6,7 +6,7 @@ import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createJudge } from './judge.js';
-import { closingLine, createFeedback } from './feedback.js';
+import { createFeedback } from './feedback.js';
 import { createDaylight, createJourney, parseSource, setWeather } from './journey.js';
 import { createLook } from './look.js';
 import { LOW } from './quality.js';
@@ -113,6 +113,7 @@ resize();
 const titleEl = document.getElementById('title');
 const heading = document.getElementById('heading');
 const items = document.getElementById('items');
+const quote = document.getElementById('quote');
 const settingsBox = document.getElementById('settings');
 let view = 'title', backTo = 'title';
 function showMenu(next, text = '') {
@@ -124,8 +125,10 @@ function showMenu(next, text = '') {
   settingsBox.hidden = next !== 'settings';
   album.hidden = next !== 'arrived' || !photos?.shots.length;
   resultBox.hidden = next !== 'arrived';
-  heading.textContent = { weather: '어떤 날 달릴까요?', pause: '잠시 멈췄어요', arrived: '도착했어요', error: '시작할 수 없어요' }[next] ?? '';
+  heading.textContent = { weather: '어떤 날 달릴까요?', pause: '잠시 멈췄어요', error: '시작할 수 없어요' }[next] ?? '';
   heading.hidden = !heading.textContent;
+  menu.classList.toggle('arrived', next === 'arrived');
+  quote.hidden = next !== 'arrived';
   message.textContent = text;
   message.hidden = !text;
   const ready = !!song;
@@ -335,8 +338,7 @@ function showResult() {
   journey.hide();
   rest.reset();
   clock.hidden = true;
-  resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}\n운전석: “${closingLine(c)}”`;
-  resultBox.style.whiteSpace = 'pre-line';
+  resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}`;
   showMenu('arrived');
   if (photos.shots.length) develop('film');
 }

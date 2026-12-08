@@ -22,14 +22,6 @@ const LINES = [
   '창밖에 뭐 재밌는 거 있니?',
 ];
 
-// 결과 화면의 한마디(놓침 비율에 따라)
-export function closingLine(c) {
-  const miss = c.total ? c.miss / c.total : 0;
-  if (miss <= 0.05) return '벌써 다 왔네. 내리자.';
-  if (miss <= 0.25) return '다 왔다. 짐 챙겨서 내리자.';
-  return '다음엔 얌전히 앉아 있어라. 다 왔다.';
-}
-
 export function createFeedback({ canvas, bubble, ctx }) {
   const g = canvas.getContext('2d');
   const text = bubble.querySelector('p');
