@@ -43,6 +43,7 @@ function createStreaks(scene, low) {
   const n = low ? 450 : 1000; // 6-1단계: 조금 줄였다(처음 1600, 낮은 화질 700)
   const pos = new Float32Array(n * 6);
   const drops = [];
+  let wind = 0;
   const r = (a, b) => a + Math.random() * (b - a);
   for (let i = 0; i < n; i++) drops.push({ x: r(...BOX.x), y: r(...BOX.y), z: r(...BOX.z) });
   const geo = new THREE.BufferGeometry();
@@ -55,13 +56,15 @@ function createStreaks(scene, low) {
   scene.add(lines);
   return {
     set visible(v) { lines.visible = v; },
+    // 창문을 내린 정도(0~1): 바람이 들어와 빗줄기가 더 비스듬히 날린다
+    set wind(v) { wind = v; },
     // dt: 실제 초, move: 그동안 풍경이 움직인 거리(m)
     update(dt, move) {
       if (!lines.visible) return;
       const fall = FALL * dt;
       // 선의 길이는 한 프레임이 아니라 일정한 시간(0.06초) 동안 지나간 길이(멈춰 있어도 보이게)
       const vx = dt > 0 ? move / dt : 0;
-      const lx = vx * 0.06, ly = FALL * 0.06;
+      const lx = vx * 0.06 * (1 + 1.5 * wind), ly = FALL * 0.06;
       drops.forEach((d, i) => {
         d.x += move;
         d.y -= fall;
@@ -153,7 +156,8 @@ function createDrops(canvas, low) {
 
 // 빗소리: 걸러 낸 잡음을 계속 튼다. 차 안에서 듣는 것처럼 높은 소리를 깎는다.
 function createSound(ctx) {
-  let src = null, gain = null;
+  let src = null, gain = null, lowpass = null, level = 0;
+  const GAIN = 0.16;
   return {
     start() {
       if (src) return;
@@ -170,12 +174,19 @@ function createSound(ctx) {
         }
       }
       src = new AudioBufferSourceNode(ctx, { buffer: buf, loop: true });
-      const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1600 });
+      const low = lowpass = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1600 + 3400 * level });
       const high = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 180 });
       gain = new GainNode(ctx, { gain: 0 });
-      gain.gain.linearRampToValueAtTime(0.16, ctx.currentTime + 1.5);
+      gain.gain.linearRampToValueAtTime(GAIN * (1 + 1.6 * level), ctx.currentTime + 1.5);
       src.connect(high).connect(low).connect(gain).connect(ctx.master ?? ctx.destination);
       src.start();
+    },
+    // 창문을 내린 정도(0~1): 빗소리가 커지고 밝아진다(차 안에서 듣던 먹먹함이 줄어든다)
+    set open(v) {
+      level = v;
+      if (!gain) return;
+      gain.gain.setTargetAtTime(GAIN * (1 + 1.6 * v), ctx.currentTime, 0.1);
+      lowpass.frequency.setTargetAtTime(1600 + 3400 * v, ctx.currentTime, 0.1);
     },
     stop() {
       if (!src) return;
@@ -204,7 +215,7 @@ export function createWeather({ scene, canvas, low }) {
       if (k === 'rain') sound?.start(); else sound?.stop();
     },
     resize: drops.resize,
-    set open(v) { drops.open = v; },
+    set open(v) { drops.open = v; streaks.wind = v; if (sound) sound.open = v; },
     // dt: 실제 초, move: 그동안 풍경이 움직인 거리(m)
     update(dt, move) {
       if (kind !== 'rain') return;

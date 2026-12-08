@@ -1,4 +1,5 @@
-// 판정에 대한 반응: 맞힘 소리, 누른 자리의 손가락 끝 자국, 운전석 부모님의 잔소리(페널티 대신).
+// 판정에 대한 반응: 맞힘 소리, 누른 자리의 손가락 끝 자국, 판정 글자. 놓쳐도 글자만 띄운다(6-1단계 사용자 결정).
+// 말풍선은 쉬는 구간 제안과 도착 대사에만 쓴다.
 // 시각은 모두 곡의 시각(ms)이라 일시정지하면 함께 멈춘다.
 const TIP_LIFE = 2600; // 손가락 끝 자국이 마르는 시간
 const LABEL_LIFE = 700; // 판정 글자가 떠올랐다가 사라지는 시간
@@ -10,17 +11,6 @@ const LABELS = {
   early: { text: '일러요', color: '#b9c3cc' },
 };
 const SAY_LIFE = 2600; // 말풍선이 보이는 시간
-const QUIET = 5000; // 한 번 말하면 이만큼은 쉰다
-const EVERY = 3; // 한 번씩 놓칠 때는 이 횟수마다 한 번 말한다(연달아 놓치면 꼭 말한다)
-
-// 놓쳤을 때만 말한다(잘할 때 칭찬은 하지 않는다. 사용자 결정 I).
-const LINES = [
-  '장난치지 말고 얌전히 앉아 있어라',
-  '어디 보고 있어?',
-  '졸리면 자도 돼~',
-  '멍하니 있지 말고~',
-  '창밖에 뭐 재밌는 거 있니?',
-];
 
 export function createFeedback({ canvas, bubble, ctx }) {
   const g = canvas.getContext('2d');
@@ -28,22 +18,15 @@ export function createFeedback({ canvas, bubble, ctx }) {
   let w = 1, h = 1, dpr = 1;
   let prints = []; // { x, y, at, angle }
   let labels = []; // { kind, x, y, at }
-  let streak = 0, singles = 0, lastSaid = -Infinity, lastLine = -1, sayUntil = -Infinity;
+  let sayUntil = -Infinity;
   const spoken = []; // 개발용: 말한 시각과 대사
 
   function speak(line, t, life = SAY_LIFE) {
-    lastSaid = t;
     sayUntil = t + life;
     text.textContent = line;
     bubble.hidden = false;
     bubble.classList.remove('out');
     spoken.push({ t, line });
-  }
-  function say(t) {
-    let k = Math.floor(Math.random() * LINES.length);
-    if (k === lastLine) k = (k + 1) % LINES.length;
-    lastLine = k;
-    speak(LINES[k], t);
   }
 
   // 작고 부드러운 소리. 좋음은 조금 높다.
@@ -154,9 +137,6 @@ export function createFeedback({ canvas, bubble, ctx }) {
     reset() {
       prints = [];
       labels = [];
-      streak = 0;
-      singles = 0;
-      lastSaid = -Infinity;
       sayUntil = -Infinity;
       spoken.length = 0;
       bubble.hidden = true;
@@ -169,15 +149,7 @@ export function createFeedback({ canvas, bubble, ctx }) {
       canvas.height = Math.round(h * dpr);
     },
     result(result, t) {
-      if (result === 'miss') {
-        streak++;
-        if (streak === 1) singles++;
-        if (t - lastSaid < QUIET) return;
-        if (streak >= 2 || singles % EVERY === 0) say(t);
-      } else {
-        streak = 0;
-        chime(result);
-      }
+      if (result !== 'miss') chime(result);
     },
     // 노트를 맞힌 자리에 손가락 끝 자국
     tap(x, y, t) {

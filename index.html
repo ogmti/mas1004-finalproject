@@ -130,12 +130,33 @@
   #snack svg { display: block; width: 100%; height: auto; }
   .crumb { position: fixed; width: 14px; height: 11px; margin: -5px 0 0 -7px; pointer-events: none; background: #f2c46b;
     clip-path: polygon(0 30%, 40% 0, 100% 20%, 85% 85%, 30% 100%); box-shadow: inset 0 0 0 2px #c98a3a; }
-  /* 차 내부 설정(5단계). 문 안쪽 왼쪽 아래의 동그란 단추와, 누르면 메뉴 위에 나오는 설정 창. */
-  #gear { position: fixed; z-index: 2; left: max(14px, 2.2vw); bottom: max(12px, 2.2vh); width: 46px; height: 46px; padding: 0;
-    border-radius: 50%; border: 3px solid #2e2420; background: radial-gradient(circle at 35% 30%, #7a5e4e, #4a3a32 70%);
-    box-shadow: inset 0 2px 3px #ffffff22, 0 2px 6px #00000055; cursor: pointer; color: #fbe9cb; display: grid; place-items: center; }
-  #gear:hover { background: radial-gradient(circle at 35% 30%, #8d6d5a, #57453b 70%); }
-  #gear svg { width: 26px; height: 26px; }
+  /* 차 내부 조작부(6-1단계 5번): 설정 단추(문 안쪽 손잡이)와 창문 스위치. 둘 다 문과 같은 평면에 원근으로 붙인다(car.js).
+     그래픽(사용자: "그래픽 업그레이드"): 은색 테두리, 깊게 파인 홈, 크롬 손잡이의 반사, 새긴 글자. */
+  #gear, #winsw { position: fixed; z-index: 2; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; box-sizing: border-box;
+    border: 1px solid #120d0b; cursor: pointer; display: flex; align-items: center; color: #cdbfae;
+    background: radial-gradient(120% 90% at 50% 0%, #3b2e28 0%, #241b17 55%, #1a1310 100%);
+    box-shadow: inset 0 5px 8px #000e, inset 0 -2px 2px #ffffff14, 0 0 0 2px #6d5a4c, 0 0 0 3px #b9a89633, 0 2px 4px #000a; }
+  #gear { width: 124px; height: 46px; padding: 0 10px 0 12px; border-radius: 23px; gap: 8px; }
+  #gear[hidden], #winsw[hidden], body.front #wave { display: none; }
+  #gear svg { width: 21px; height: 21px; flex: none; color: #d9ccbc; filter: drop-shadow(0 -1px 0 #000a); }
+  /* 설정인 줄 알 수 있게 홈 안에 새긴 글자(사용자 요청) */
+  #gear .label { flex: none; font: 700 13px ui-rounded, system-ui, "Apple SD Gothic Neo", sans-serif; letter-spacing: 0.06em;
+    color: #e8dccd; text-shadow: 0 -1px 0 #000a, 0 1px 0 #ffffff12; }
+  #gear .lever { flex: 1; min-width: 30px; height: 12px; border-radius: 6px; transition: translate 0.2s;
+    background: linear-gradient(#fffaf3 0%, #e2d6c8 30%, #8d8175 58%, #b8ab9d 80%, #e9dfd3 100%);
+    box-shadow: 0 3px 4px #000c, inset 0 1px 0 #fff, inset 0 -1px 0 #0005; }
+  #gear .lamp, #winsw .lamp { width: 5px; height: 12px; flex: none; border-radius: 2px; background: #d9963f; opacity: 0.55; transition: opacity 0.2s, box-shadow 0.2s; }
+  #gear:hover .lever, #gear:focus-visible .lever { translate: 0 -2px; }
+  #gear:hover .lamp, #gear:focus-visible .lamp, #winsw.on .lamp { opacity: 1; box-shadow: 0 0 7px #e7a64bcc; }
+  /* 창문 스위치: 흔들 스위치 하나(위 ▲ 올리기, 아래 ▼ 내리기). 창문이 내려가 있으면 아래쪽이 눌려 있고 불이 켜진다. */
+  #winsw { border-radius: 10px; padding: 0 8px; gap: 7px; justify-content: center; }
+  #winsw .rocker { width: 26px; height: 32px; border-radius: 6px; display: grid; grid-template-rows: 1fr 1fr; overflow: hidden;
+    background: linear-gradient(#8c7d70, #5a4d44); box-shadow: 0 2px 3px #000c, inset 0 1px 0 #ffffff55; transition: transform 0.15s; }
+  #winsw .rocker i { display: grid; place-items: center; font: 700 9px/1 system-ui, sans-serif; color: #2a201c; font-style: normal; }
+  #winsw .rocker i:first-child { background: linear-gradient(#cbbdae, #9a8b7d); }
+  #winsw.on .rocker { transform: perspective(60px) rotateX(-14deg); }
+  #winsw.on .rocker i:last-child { background: linear-gradient(#7a6c60, #a99a8b); }
+  #winsw svg { width: 16px; height: 16px; color: #d9ccbc; flex: none; }
   /* 설정 카드: 위에 구멍이 뚫린 크림색 메모지. 살짝 기울고, 줄마다 가는 선으로 나눈다. */
   #settings { position: relative; display: flex; flex-direction: column; gap: 0; width: min(430px, 90vw); box-sizing: border-box;
     padding: 46px 30px 22px; color: #6b5443; background: #f7f0de; border-radius: 4px 4px 6px 6px; rotate: -0.6deg;
@@ -198,7 +219,8 @@
   <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#4a3a32" stroke-width="7" stroke-linecap="round"/>
   <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#efc39c" stroke-width="3.5" stroke-linecap="round"/>
 </svg></div>
-<button id="gear" type="button" aria-label="설정" title="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.3 2h3.4l.5 2.6c.6.2 1.2.5 1.7.9l2.5-.9 1.7 2.9-2 1.8c.1.6.1 1.3 0 1.9l2 1.8-1.7 2.9-2.5-.9c-.5.4-1.1.7-1.7.9l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.2-.5-1.7-.9l-2.5.9-1.7-2.9 2-1.8c-.1-.6-.1-1.3 0-1.9l-2-1.8 1.7-2.9 2.5.9c.5-.4 1.1-.7 1.7-.9zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" transform="translate(0 1)"/></svg></button>
+<button id="winsw" type="button" aria-label="창문 내리기" title="창문 내리기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5h14l2 4v10H4zM6 7v10h12V9.6L16.8 7z"/></svg><span class="rocker"><i>▲</i><i>▼</i></span><span class="lamp"></span></button>
+<button id="gear" type="button" aria-label="설정" title="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.3 2h3.4l.5 2.6c.6.2 1.2.5 1.7.9l2.5-.9 1.7 2.9-2 1.8c.1.6.1 1.3 0 1.9l2 1.8-1.7 2.9-2.5-.9c-.5.4-1.1.7-1.7.9l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.2-.5-1.7-.9l-2.5.9-1.7-2.9 2-1.8c-.1-.6-.1-1.3 0-1.9l-2-1.8 1.7-2.9 2.5.9c.5-.4 1.1-.7 1.7-.9zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" transform="translate(0 1)"/></svg><span class="label">설정</span><span class="lever"></span><span class="lamp"></span></button>
 <div id="nag" hidden><span class="who">운전석</span><p></p></div>
 <div id="menu">
   <section id="album" hidden>

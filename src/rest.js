@@ -42,6 +42,9 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
   const crunch = noise(ctx, 0.16, true);
   let wind = null; // { gain } 창문이 열려 있는 동안 도는 바람 소리
   let want = { window: false, snack: false }; // 사용자가 고른 것
+  // 창문 스위치(6-1단계, 사용자): 언제든 창문을 반쯤 내린다. 판정선(유리에 비친 선)은 사진 찍을 때처럼 끝까지 내릴 때만 옅어진다.
+  let manual = false;
+  const HALF = 0.5;
   let open = { window: 0, snack: 0 }; // 지금 얼마나 열렸는지(0~1)
   let last = null; // 앞 프레임의 곡 시각(초)
   let said = new Set();
@@ -142,7 +145,13 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
         if (Math.abs(dt) > 1) return target ? 1 : 0;
         return Math.min(1, Math.max(0, now + (target ? 1 : -1) * (Math.max(dt, 0) / time)));
       };
-      open = { window: step(open.window, want.window, WINDOW_TIME), snack: step(open.snack, want.snack, BAG_TIME) };
+      const target = want.window ? 1 : manual ? HALF : 0;
+      const toward = (now, to, time) => {
+        if (Math.abs(dt) > 1) return to;
+        const d = Math.max(dt, 0) / time;
+        return now < to ? Math.min(to, now + d) : Math.max(to, now - d);
+      };
+      open = { window: toward(open.window, target, WINDOW_TIME), snack: step(open.snack, want.snack, BAG_TIME) };
 
       if (shoot && open.window >= 1) {
         shoot = false;
@@ -158,10 +167,13 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
         said.add(i);
         feedback.speak(OFFER, s * 1000);
       }
-      return 1 - ease(open.window);
+      return open.window <= HALF ? 1 : 1 - ease((open.window - HALF) / (1 - HALF));
     },
+    get manual() { return manual; },
+    toggleWindow() { manual = !manual; return manual; },
     reset() {
       want = { window: false, snack: false };
+      manual = false;
       shoot = false;
       open = { window: 0, snack: 0 };
       last = null;

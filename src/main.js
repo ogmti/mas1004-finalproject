@@ -82,6 +82,10 @@ function setGlass(v) {
   weather.open = v; // 창문을 내리면 유리의 빗방울도 함께 내려간다
 }
 
+const gearEl = document.getElementById('gear');
+const winEl = document.getElementById('winsw');
+let wave = null; // 곡의 소리 크기(진행 표시용, 0~1)
+let carProgress = () => {};
 function resize() {
   const w = Math.max(innerWidth, 1), h = Math.max(innerHeight, 1);
   renderer.setSize(w, h, false);
@@ -90,8 +94,17 @@ function resize() {
   const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * Math.min(1, MAX_ASPECT / camera.aspect);
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tan));
   camera.updateProjectionMatrix();
-  const { outline, glass } = drawCar(car, w, h, camera);
+  const { outline, glass, panel, progress } = drawCar(car, w, h, camera, wave);
+  carProgress = progress;
   glassAt = glass;
+  // 설정 단추: 창틀과 같은 평면에 놓인 판처럼 원근 투영해 붙인다(가까운 오른쪽이 조금 크고, 가로선이 창틀과 같은 점으로 모인다).
+  const p = panel();
+  gearEl.style.width = `${p.bw.toFixed(1)}px`;
+  gearEl.style.height = `${p.bh.toFixed(1)}px`;
+  gearEl.style.transform = p.transform;
+  winEl.style.width = `${p.win.bw.toFixed(1)}px`;
+  winEl.style.height = `${p.win.bh.toFixed(1)}px`;
+  winEl.style.transform = p.win.transform;
   // 사진 영역: 창 가운데쯤의 3:2 영역(차 내부는 따로 그리므로 찍히지 않는다)
   const ph = Math.min(h * 0.78, (w * 0.8) / 1.5);
   photoRect = { x: Math.max(0, w * 0.6 - ph * 0.75), y: Math.max(0, h * 0.44 - ph / 2), w: ph * 1.5, h: ph };
@@ -128,6 +141,10 @@ function showMenu(next, text = '') {
   heading.textContent = { weather: '어떤 날 달릴까요?', pause: '잠시 멈췄어요', error: '시작할 수 없어요' }[next] ?? '';
   heading.hidden = !heading.textContent;
   menu.classList.toggle('arrived', next === 'arrived');
+  // 처음 화면(과 거기서 연 설정)에서는 설정 단추를 감추고, 플레이를 누르면 나온다(사용자 요청).
+  gearEl.hidden = next === 'title' || (next === 'settings' && backTo === 'title');
+  winEl.hidden = gearEl.hidden;
+  document.body.classList.toggle('front', gearEl.hidden); // 진행 표시도 같이 감춘다
   quote.hidden = next !== 'arrived';
   message.textContent = text;
   message.hidden = !text;
@@ -189,6 +206,7 @@ async function go(kind) {
   feedback.reset();
   photos.reset();
   rest.reset();
+  winEl.classList.remove('on');
   journey.start(songTime, time);
   menu.hidden = true;
 }
@@ -209,6 +227,16 @@ gear.addEventListener('click', () => {
   } else if (!menu.hidden) {
     showMenu(view === 'settings' ? backTo : 'settings');
   }
+});
+
+// 창문 스위치: 창문을 반쯤 내리거나 올린다(바람 소리, 빗소리가 커지고 유리의 빗방울이 사라진다).
+winEl.addEventListener('click', () => {
+  winEl.blur();
+  if (!rest) return;
+  const on = rest.toggleWindow();
+  winEl.classList.toggle('on', on);
+  winEl.setAttribute('aria-label', on ? '창문 올리기' : '창문 내리기');
+  winEl.title = winEl.getAttribute('aria-label');
 });
 
 addEventListener('keydown', (e) => {
@@ -232,7 +260,7 @@ addEventListener('pointermove', (e) => {
 // 손가락마다 따로 센다(두 손가락으로 동시에 두 노트를 칠 수 있다).
 const finger = (e) => `pointer:${e.pointerId}`;
 addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !playing() || e.target.closest?.('#rest, #gear')) return; // 쉬는 구간 버튼과 설정 단추는 판정하지 않는다
+  if (e.button !== 0 || !playing() || e.target.closest?.('#rest, #gear, #winsw')) return; // 쉬는 구간 버튼, 설정 단추, 창문 스위치는 판정하지 않는다
   // 과자 봉지가 나와 있으면 노트 대신 과자를 먹는다.
   if (rest.eating()) return rest.eat();
   judge.press(finger(e), eventTime(e), e.clientX, e.clientY);
@@ -281,6 +309,7 @@ renderer.setAnimationLoop((now) => {
   if (state === 'playing' || state === 'paused' || coasting) {
     notes.update(songTime * 1000);
     journey.update(songTime, goodRun);
+    carProgress(songTime / song.buffer.duration);
     // 창문을 내리면 유리에 비친 판정선도 그만큼 옅어진다.
     elements.line.style.opacity *= rest.update(songTime, state === 'playing');
     feedback.draw(songTime * 1000);
@@ -326,6 +355,18 @@ if (debug) {
 }
 
 // 놓친 노트가 25% 이하이면 도착할 때 대사를 하나 더 한다(결정 O).
+// 곡을 n 구간으로 나눠 구간마다 소리 크기(RMS)를 0~1로(가장 큰 구간이 1). 작은 소리도 보이게 제곱근으로 펴 준다.
+function loudness(buffer, n) {
+  const data = buffer.getChannelData(0), size = Math.floor(data.length / n), out = [];
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (let j = i * size; j < (i + 1) * size; j += 16) sum += data[j] * data[j];
+    out.push(Math.sqrt(sum / (size / 16)));
+  }
+  const max = Math.max(...out) || 1;
+  return out.map((v) => Math.sqrt(v / max));
+}
+
 function goodRun() {
   const c = judge.counts();
   return c.total ? c.miss / c.total <= 0.25 : true;
@@ -337,6 +378,7 @@ function showResult() {
   feedback.draw(0);
   journey.hide();
   rest.reset();
+  winEl.classList.remove('on');
   clock.hidden = true;
   resultBox.textContent = `좋음 ${c.good} · 괜찮음 ${c.ok} · 놓침 ${c.miss}`;
   showMenu('arrived');
@@ -417,6 +459,7 @@ async function load() {
   });
   if (notes.playable.length === 0) throw new Error('플레이할 노트가 없습니다.');
   song = loaded;
+  wave = loudness(song.buffer, 72);
   settings = createSettings(settingsBox, song);
   feedback = createFeedback({ canvas: prints, bubble: nag, ctx: song.ctx });
   judge = createJudge(notes, {
