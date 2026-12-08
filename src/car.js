@@ -170,12 +170,22 @@ export function drawCar(svg, w, h, camera, wave = null) {
     gear.win = { bw, bh, transform: homography(q, bw, bh) };
   }
 
+  // 시계(6-1단계 4번): 창밖 왼쪽 위에 떠 있던 곡 시간을 위쪽 창틀, 파형 앞에 새긴다. 같은 평면에 matrix3d로 붙인다.
+  const mid = b.y + height * 0.042, amp = height * 0.013;
+  const cs = b.x + height * 0.2, ch = amp * 1.5, cw = ch * 2 * 2.6; // 시계 칸: 둥근 모서리 다음부터, 가로:세로 2.6
+  const clock = (() => {
+    const q = [[cs, mid + ch], [cs + cw, mid + ch], [cs + cw, mid - ch], [cs, mid - ch]].map(([x, y]) => screen(new THREE.Vector3(x, y, z)));
+    const bw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
+    const bh = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+    return { bw, bh, transform: homography(q, bw, bh) };
+  })();
+
   // 곡 진행 표시(6-1단계 2번): 곡의 소리 크기(wave, 0~1)를 막대로 새긴다. 지나온 부분만 따뜻한 색으로 채운다.
   // 사용자: "음악 파형을 창틀 위로 올리자" → 창 위쪽 창틀(창 윗변 바로 위)에 창과 같은 평면, 원근으로.
-  if (wave?.length) {
+  let waveShown = () => {};
+  {
     const plain = (xa, xb, ya, yb) => path([[xa, ya], [xb, ya], [xb, yb], [xa, yb]].map(([x, y]) => new THREE.Vector3(x, y, z)));
-    const mid = b.y + height * 0.042, amp = height * 0.013;
-    const xs = b.x + height * 0.2; // 둥근 모서리 다음부터
+    const xs = cs + cw + height * 0.03; // 시계 다음부터
     // 오른쪽 끝: 막대 위가 화면 위(여백 4px)나 오른쪽(12px)에 닿는 곳
     let lo = xs, hi = xs + D * 30;
     for (let k = 0; k < 40; k++) {
@@ -187,20 +197,27 @@ export function drawCar(svg, w, h, camera, wave = null) {
     }
     const xe = lo;
     if (xe - xs > D * 0.1) {
-      const n = wave.length, step = (xe - xs) / n;
+      // 곡을 불러오기 전(wave 없음)에는 가는 줄 하나: 로딩 화면에서 내려받은 만큼 채운다.
+      // 곡을 불러오면 막대가 왼쪽부터 그려진다(waveShown, 0~1).
       let bars = '';
-      for (let i = 0; i < n; i++) {
-        const v = Math.max(0.08, wave[i]) * amp;
-        bars += plain(xs + i * step + step * 0.2, xs + (i + 1) * step - step * 0.2, mid + v, mid - v);
-      }
+      if (wave?.length) {
+        const n = wave.length, step = (xe - xs) / n;
+        for (let i = 0; i < n; i++) {
+          const v = Math.max(0.08, wave[i]) * amp;
+          bars += plain(xs + i * step + step * 0.2, xs + (i + 1) * step - step * 0.2, mid + v, mid - v);
+        }
+      } else bars = plain(xs, xe, mid + amp * 0.12, mid - amp * 0.12);
       svg.insertAdjacentHTML('beforeend', `<g id="wave" clip-path="url(#inside)">
-        <defs><clipPath id="played"><path id="played-area" d=""/></clipPath></defs>
-        <path fill="#2a201c" d="${bars}"/>
-        <path fill="#e7b56a" clip-path="url(#played)" d="${bars}"/></g>`);
-      const area = svg.querySelector('#played-area');
+        <defs><clipPath id="played"><path id="played-area" d=""/></clipPath>
+        <clipPath id="shown"><path id="shown-area" d=""/></clipPath></defs>
+        <g clip-path="url(#shown)"><path fill="#2a201c" d="${bars}"/>
+        <path fill="#e7b56a" clip-path="url(#played)" d="${bars}"/></g></g>`);
+      const area = svg.querySelector('#played-area'), shown = svg.querySelector('#shown-area');
+      waveShown = (p) => shown.setAttribute('d', plain(xs, xs + (xe - xs) * Math.min(1, Math.max(0, p)), mid + amp * 1.1, mid - amp * 1.1));
+      waveShown(1);
       wavePlayed = (p) => area.setAttribute('d', plain(xs, xs + (xe - xs) * Math.min(1, Math.max(0, p)), mid + amp * 1.1, mid - amp * 1.1));
       wavePlayed(0);
     }
   }
-  return { outline: inner.map(screen), glass, panel: () => gear, progress: (p) => wavePlayed(p) };
+  return { outline: inner.map(screen), glass, panel: () => gear, progress: (p) => wavePlayed(p), shown: (p) => waveShown(p), clock };
 }

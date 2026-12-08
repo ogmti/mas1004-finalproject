@@ -10,7 +10,6 @@ const BEFORE = 1.0; // 다음 노트 이만큼 전에는 창문과 봉지가 다
 const WINDOW_TIME = 1.6; // 창문이 끝까지 내려가거나 올라가는 시간
 const BAG_TIME = 0.6; // 봉지가 올라오고 내려가는 시간
 const CLOSE = WINDOW_TIME + 0.2; // 쉬는 구간이 끝나기 이만큼 전부터 저절로 되돌린다
-const OFFER = '과자 먹을래?'; // 쉬는 구간이 시작될 때 운전석에서 한 번
 
 // 노트 사이가 REST초 넘게 비는 곳(초). 끄는 노트는 끝나는 시각부터 센다.
 export function findRests(playable) {
@@ -47,7 +46,6 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
   const HALF = 0.5;
   let open = { window: 0, snack: 0 }; // 지금 얼마나 열렸는지(0~1)
   let last = null; // 앞 프레임의 곡 시각(초)
-  let said = new Set();
   let eaten = 0;
   const ease = (v) => v * v * (3 - 2 * v);
 
@@ -163,10 +161,6 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
       els.bag.hidden = open.snack <= 0;
       els.bag.style.transform = `translateY(${(1 - ease(open.snack)) * 110}%) rotate(-7deg)`;
       windSound(playing ? ease(open.window) : 0);
-      if (i >= 0 && s < rests[i].from + 1.5 && !said.has(i)) {
-        said.add(i);
-        feedback.speak(OFFER, s * 1000);
-      }
       return open.window <= HALF ? 1 : 1 - ease((open.window - HALF) / (1 - HALF));
     },
     get manual() { return manual; },
@@ -177,7 +171,6 @@ export function createRest({ els, ctx, feedback, playable, camera }) {
       shoot = false;
       open = { window: 0, snack: 0 };
       last = null;
-      said = new Set();
       eaten = 0;
       label();
       els.box.hidden = true;

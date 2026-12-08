@@ -74,8 +74,11 @@
     background: linear-gradient(transparent, rgba(255, 250, 235, 0.9) 15%, rgba(255, 250, 235, 0.9) 85%, transparent);
     box-shadow: 0 0 8px rgba(255, 240, 210, 0.6); }
   /* 곡의 시각(창 왼쪽 위 구석). 쉬는 구간 같은 곳을 시각으로 말할 수 있게 한다. */
-  #clock { position: fixed; left: 12px; top: 10px; margin: 0; padding: 3px 9px; font: 600 14px ui-monospace, monospace;
-    color: #fbe9cb; background: #4a3a3299; border-radius: 7px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  /* 위쪽 창틀에 새긴 작은 시계(6-1단계 4번). 크기와 원근은 car.js가 정한다. */
+  #clock { position: fixed; left: 0; top: 0; margin: 0; padding: 0; box-sizing: border-box; transform-origin: 0 0;
+    display: flex; align-items: center; justify-content: center; font-family: ui-monospace, monospace; font-weight: 600;
+    color: #e7b56a; background: #2a201c; border-radius: 4px; pointer-events: none; font-variant-numeric: tabular-nums;
+    box-shadow: inset 0 1px 2px #000a, 0 1px 0 #ffffff22; text-shadow: 0 0 4px #e7b56a66; }
   #clock[hidden] { display: none; }
   /* 창 유리(창 윤곽으로 잘라 둔다, main.js). 평소엔 거의 투명하고, 창문을 내리면 아래로 내려간다(rest.js). */
   #glass { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
@@ -137,7 +140,7 @@
     background: radial-gradient(120% 90% at 50% 0%, #3b2e28 0%, #241b17 55%, #1a1310 100%);
     box-shadow: inset 0 5px 8px #000e, inset 0 -2px 2px #ffffff14, 0 0 0 2px #6d5a4c, 0 0 0 3px #b9a89633, 0 2px 4px #000a; }
   #gear { width: 124px; height: 46px; padding: 0 10px 0 12px; border-radius: 23px; gap: 8px; }
-  #gear[hidden], #winsw[hidden], body.front #wave { display: none; }
+  #gear[hidden], #winsw[hidden] { display: none; } /* 파형은 처음 화면에도 보인다(로딩 표시, 곡 전체 모양) */
   #gear svg { width: 21px; height: 21px; flex: none; color: #d9ccbc; filter: drop-shadow(0 -1px 0 #000a); }
   /* 설정인 줄 알 수 있게 홈 안에 새긴 글자(사용자 요청) */
   #gear .label { flex: none; font: 700 13px ui-rounded, system-ui, "Apple SD Gothic Neo", sans-serif; letter-spacing: 0.06em;

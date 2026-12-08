@@ -1,9 +1,24 @@
 // 음악을 재생하고 지금 들리는 곡의 시각을 알려 준다. 노트와 풍경은 모두 이 시각만 따른다.
-export async function loadSong(url) {
+// onProgress(0~1): 내려받은 만큼(로딩 화면의 파형 줄, 6-1단계 2번). 크기를 모르면 부르지 않는다.
+export async function loadSong(url, onProgress = () => {}) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`음악 파일을 열 수 없습니다(${res.status}): ${decodeURI(url)}`);
+  const total = Number(res.headers.get('Content-Length')) || 0;
+  let data;
+  if (total && res.body) {
+    const reader = res.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      got += value.length;
+      onProgress(Math.min(1, got / total));
+    }
+    data = await new Blob(parts).arrayBuffer();
+  } else data = await res.arrayBuffer();
   const ctx = new AudioContext();
-  const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+  const buffer = await ctx.decodeAudioData(data);
   // 모든 소리(음악, 효과음)가 지나는 음량 단추(5단계). 다른 모듈은 ctx.master에 연결한다.
   const master = new GainNode(ctx);
   master.connect(ctx.destination);

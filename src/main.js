@@ -86,6 +86,9 @@ const gearEl = document.getElementById('gear');
 const winEl = document.getElementById('winsw');
 let wave = null; // 곡의 소리 크기(진행 표시용, 0~1)
 let carProgress = () => {};
+// 로딩 화면(6-1단계 2번): 내려받는 동안 창틀의 가는 줄이 채워지고, 곡을 불러오면 파형이 왼쪽부터 그려진다.
+let loadedPart = 0, carShown = () => {}, revealAt = null;
+const REVEAL = 1400; // 파형이 다 그려지는 시간(ms)
 function resize() {
   const w = Math.max(innerWidth, 1), h = Math.max(innerHeight, 1);
   renderer.setSize(w, h, false);
@@ -94,8 +97,12 @@ function resize() {
   const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * Math.min(1, MAX_ASPECT / camera.aspect);
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tan));
   camera.updateProjectionMatrix();
-  const { outline, glass, panel, progress } = drawCar(car, w, h, camera, wave);
+  const { outline, glass, panel, progress, shown, clock: spot } = drawCar(car, w, h, camera, wave);
+  Object.assign(clock.style, { width: `${spot.bw}px`, height: `${spot.bh}px`, fontSize: `${spot.bh * 0.62}px`, transform: spot.transform });
   carProgress = progress;
+  carShown = shown;
+  if (!wave) carProgress(loadedPart);
+  else if (revealAt !== null) carShown((performance.now() - revealAt) / REVEAL);
   glassAt = glass;
   // 설정 단추: 창틀과 같은 평면에 놓인 판처럼 원근 투영해 붙인다(가까운 오른쪽이 조금 크고, 가로선이 창틀과 같은 점으로 모인다).
   const p = panel();
@@ -144,7 +151,8 @@ function showMenu(next, text = '') {
   // 처음 화면(과 거기서 연 설정)에서는 설정 단추를 감추고, 플레이를 누르면 나온다(사용자 요청).
   gearEl.hidden = next === 'title' || (next === 'settings' && backTo === 'title');
   winEl.hidden = gearEl.hidden;
-  document.body.classList.toggle('front', gearEl.hidden); // 진행 표시도 같이 감춘다
+  document.body.classList.toggle('front', gearEl.hidden);
+  if (next === 'title' && song) carProgress(0); // 처음 화면의 파형은 아직 아무 데도 지나지 않은 모습 // 진행 표시도 같이 감춘다
   quote.hidden = next !== 'arrived';
   message.textContent = text;
   message.hidden = !text;
@@ -289,6 +297,11 @@ let time = 0; // 풍경의 시각(초)
 let songTime = 0;
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
+  if (revealAt !== null) {
+    const k = (performance.now() - revealAt) / REVEAL;
+    carShown(1 - (1 - Math.min(1, k)) ** 2);
+    if (k >= 1) revealAt = null;
+  }
   const state = song?.state ?? 'idle';
   // 다른 탭에 다녀와도 풍경이 갑자기 건너뛰지 않게 한다.
   const step = Math.min(Math.max(now - last, 0), 100) / 1000;
@@ -314,7 +327,7 @@ renderer.setAnimationLoop((now) => {
     elements.line.style.opacity *= rest.update(songTime, state === 'playing');
     feedback.draw(songTime * 1000);
     const c = Math.max(0, songTime);
-    clock.textContent = `${Math.floor(c / 60)}:${(c % 60).toFixed(1).padStart(4, '0')}`;
+    clock.textContent = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`;
     clock.hidden = false;
   }
   if (coasting && songTime >= journey.doneAt) {
@@ -452,7 +465,7 @@ album.querySelectorAll('[data-style]').forEach((b) => b.addEventListener('click'
 async function load() {
   const chart = await loadChart(CHART_URL);
   const folder = CHART_URL.slice(0, CHART_URL.lastIndexOf('/') + 1);
-  const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename));
+  const loaded = await loadSong(folder + encodeURIComponent(chart.audioFilename), (p) => carProgress((loadedPart = p)));
   notes = createNotes(chart, scene, camera, rings, {
     onShift: (shift) => scenery.setRowShift(shift),
     onPlace: (list, phase) => scenery.setFree(list, phase),
@@ -502,6 +515,8 @@ async function load() {
     coasting = true;
   };
   resize();
+  revealAt = performance.now(); // 파형이 왼쪽부터 그려진다
+  carShown(0);
   showMenu('title', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤');
 }
 showMenu('title', '잠시만 기다려 주세요');
