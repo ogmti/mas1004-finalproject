@@ -6,6 +6,7 @@ import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createSignal } from './signal.js';
+import { createTraffic } from './traffic.js';
 import { createJudge } from './judge.js';
 import { createFeedback } from './feedback.js';
 import { createDaylight, createJourney, parseSource, setWeather } from './journey.js';
@@ -48,6 +49,7 @@ const scene = new THREE.Scene();
 let signal = null; // 9단계 신호등(카메라를 만든 뒤에 만든다)
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 1500);
 signal = createSignal(scene, camera, document.getElementById('signal-glow'));
+const traffic = createTraffic(scene, camera); // 7단계 지나가는 차
 // 창밖을 정면이 아니라 차의 앞쪽(왼쪽)으로 비스듬히 본다. 길이 왼쪽 먼 곳으로 모인다.
 camera.position.set(0, 2.2, 0);
 camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에서 42% 높이에 온다.
@@ -75,9 +77,11 @@ let worst = 0; // 개발용: 판정 시각의 중심 차이 최댓값(px)
 // 창 유리(창문 내리기). v: 0 닫힘 ~ 1 다 내림. 창 모양을 따라 비스듬히 내려간다.
 const pane = document.getElementById('pane');
 let glassAt = null, glassOpen = 0;
+let glassDrawn = null; // 마지막으로 그린 창문 열림 정도. 같으면 다시 그리지 않는다(매 프레임 큰 SVG를 고치면 GPU를 많이 쓴다).
 function setGlass(v) {
   glassOpen = v;
-  if (!glassAt) return;
+  if (!glassAt || v === glassDrawn) return;
+  glassDrawn = v;
   const { fill, edge } = glassAt(v);
   pane.querySelector('.fill').setAttribute('d', fill);
   pane.querySelector('.edge').setAttribute('d', edge);
@@ -130,6 +134,7 @@ function resize() {
   if (!wave) carProgress(loadedPart);
   else if (revealAt !== null) carShown((performance.now() - revealAt) / REVEAL);
   glassAt = glass;
+  glassDrawn = null; // 창 크기가 바뀌면 다시 그린다
   // 설정 단추: 창틀과 같은 평면에 놓인 판처럼 원근 투영해 붙인다(가까운 오른쪽이 조금 크고, 가로선이 창틀과 같은 점으로 모인다).
   const p = panel();
   gearEl.style.width = `${p.bw.toFixed(1)}px`;
@@ -154,6 +159,7 @@ function resize() {
   if (notes) {
     notes.resize(outline, w, h, renderer.getPixelRatio());
     if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
+    if (song && song.state !== 'idle') planTraffic(); // 노트 자리가 바뀌었으니 차 시각도 다시
   }
 }
 addEventListener('resize', resize);
@@ -240,6 +246,7 @@ async function go(kind) {
   songTime = song.time();
   // 풍경은 곡보다 먼저 달리고 있었으므로, 그만큼 밀린 자리의 물체에 노트를 붙인다.
   notes.setPhase(DRIVE * (time - songTime));
+  planTraffic();
   if (debug) worst = Math.max(...notes.measure().map((r) => r.px));
   judge.reset();
   odoShown = 0;
@@ -302,9 +309,7 @@ addEventListener('pointermove', (e) => {
 // 손가락마다 따로 센다(두 손가락으로 동시에 두 노트를 칠 수 있다).
 const finger = (e) => `pointer:${e.pointerId}`;
 addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !playing() || e.target.closest?.('#rest, #gear, #winsw')) return; // 쉬는 구간 버튼, 설정 단추, 창문 스위치는 판정하지 않는다
-  // 과자 봉지가 나와 있으면 노트 대신 과자를 먹는다.
-  if (rest.eating()) return rest.eat();
+  if (e.button !== 0 || !playing() || e.target.closest?.('#rest, #gear, #winsw')) return; // 사진 찍기 단추, 설정 단추, 창문 스위치는 판정하지 않는다
   judge.press(finger(e), eventTime(e), e.clientX, e.clientY);
 });
 function lift(e) {
@@ -318,7 +323,6 @@ addEventListener('pointerup', (e) => { if (e.button === 0) lift(e); });
 addEventListener('pointercancel', lift);
 addEventListener('keydown', (e) => {
   if (!KEYS.includes(e.code) || e.repeat || !playing()) return;
-  if (rest.eating()) return rest.eat();
   judge.press(e.code, eventTime(e));
 });
 addEventListener('keyup', (e) => {
@@ -330,7 +334,12 @@ addEventListener('keyup', (e) => {
 let time = 0; // 풍경의 시각(초)
 let songTime = 0;
 let last = performance.now();
+// 120Hz 화면에서도 1초에 60번만 그린다(GPU를 절반만 쓰게). 판정은 곡의 시각을 따르므로 그대로다.
+const FRAME = 1000 / 60;
+let drawnAt = 0;
 renderer.setAnimationLoop((now) => {
+  if (now - drawnAt < FRAME - 2) return;
+  drawnAt = now;
   if (revealAt !== null) {
     const k = (performance.now() - revealAt) / REVEAL;
     carShown(1 - (1 - Math.min(1, k)) ** 2);
@@ -354,7 +363,10 @@ renderer.setAnimationLoop((now) => {
   // 신호등: 달리는 동안만. 초록불은 출발하기 조금 전에 켜진다.
   if (journey && (state === 'playing' || state === 'paused' || coasting)) {
     signal.update(time, journey.haltAt, journey.halt && songTime >= journey.halt.go - 0.3 ? 'green' : 'red', journey.halted(songTime));
-  } else signal?.hide();
+  } else {
+    signal?.hide();
+    traffic.hide();
+  }
   weather.update(state === 'paused' ? 0 : step, DRIVE * (time - before));
   if (state === 'playing') judge.update(songTime * 1000);
   if (state === 'playing' || state === 'paused' || coasting) {
@@ -367,13 +379,15 @@ renderer.setAnimationLoop((now) => {
       drawOdo(odoShown);
     }
     song.muffle(state === 'paused' ? 0 : journey.halted(songTime));
+    traffic.update(songTime, journey.dist, song.ctx);
     carProgress(songTime / song.buffer.duration);
     // 창문을 내리면 유리에 비친 판정선도 그만큼 옅어진다.
     elements.line.style.opacity *= rest.update(songTime, state === 'playing');
     feedback.draw(songTime * 1000);
     const c = Math.max(0, songTime);
-    clock.textContent = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`;
-    clock.hidden = false;
+    const shown = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`;
+    if (clock.textContent !== shown) clock.textContent = shown; // 초가 바뀔 때만
+    if (clock.hidden) clock.hidden = false;
   }
   if (coasting && songTime >= journey.doneAt) {
     coasting = false;
@@ -395,7 +409,7 @@ if (debug) {
   info.hidden = false;
   // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
   window.longWay = {
-    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart,
+    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart, traffic,
     get song() { return song; },
     get notes() { return notes; },
     get judge() { return judge; },
@@ -423,6 +437,12 @@ function loudness(buffer, n) {
   }
   const max = Math.max(...out) || 1;
   return out.map((v) => Math.sqrt(v / max));
+}
+
+// 지나가는 차의 시각을 고른다(창 크기에 따라 노트 자리가 달라 출발할 때와 창 크기가 바뀔 때)
+function planTraffic() {
+  if (!journey || !notes) return;
+  traffic.plan({ notes, dist: journey.dist, from: 6, to: journey.arrive - 4, skip: journey.halt, w: innerWidth, h: innerHeight });
 }
 
 function goodRun() {
@@ -547,10 +567,9 @@ async function load() {
   rest = createRest({
     els: {
       box: document.getElementById('rest'), photoButton: document.getElementById('rest-photo'),
-      snackButton: document.getElementById('rest-snack'), glass: setGlass,
-      bag: document.getElementById('snack'), line: elements.line,
+      glass: setGlass, line: elements.line,
     },
-    ctx: song.ctx, feedback, playable: notes.playable,
+    ctx: song.ctx,
     camera: { get count() { return photos.count; }, max: MAX_PHOTOS, take: (s) => photos.take(s, journey.scene) },
   });
   // 음악이 끝나면 판정을 마무리하고, 차가 멈추고 도착 대사를 마치면(루프에서) 결과를 보여 준다.

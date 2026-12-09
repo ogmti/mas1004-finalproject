@@ -66,13 +66,24 @@ export function createSignal(scene, camera, glowEl) {
     return (stopX = (lo + hi) / 2);
   }
 
+  // 창 가장자리 불빛 층: 화면 전체를 섞어 그리는 층이라 꺼져 있을 때는 아예 감춰 GPU가 매 프레임 섞지 않게 한다.
+  // 값이 바뀔 때만 스타일을 고친다.
+  let glowShown = null, glowColor = '';
+  function glow(color, v) {
+    const on = v > 0.002;
+    if (on !== glowShown) { glowShown = on; glowEl.hidden = !on; }
+    if (!on) return;
+    if (color !== glowColor) { glowColor = color; glowEl.style.setProperty('--signal', color); }
+    glowEl.style.opacity = v.toFixed(2);
+  }
+
   return {
     group,
     // time: 풍경 시각, haltAt: 차가 서 있는 풍경 시각(null이면 신호 없음), light: 'red' | 'green', halted: 0~1
     update(time, haltAt, light, halted) {
       if (haltAt === null) {
         group.visible = false;
-        glowEl.style.opacity = 0;
+        glow('', 0);
         return;
       }
       group.position.x = standX() + DRIVE * (time - haltAt);
@@ -82,12 +93,11 @@ export function createSignal(scene, camera, glowEl) {
       halo.position.set(0.35, HEAD_Y, headZ + 0.68 - lamp * 0.68);
       halo.material.color.setHex(COLORS[light]);
       // 창 안쪽 가장자리의 불빛: 서 있을 때만, 은은하게
-      glowEl.style.setProperty('--signal', GLOW[light]);
-      glowEl.style.opacity = (halted * 0.8).toFixed(3);
+      glow(GLOW[light], halted * 0.8);
     },
     hide() {
       group.visible = false;
-      glowEl.style.opacity = 0;
+      glow('', 0);
     },
   };
 }

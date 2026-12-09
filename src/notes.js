@@ -532,6 +532,9 @@ export function createNotes(chart, scene, camera, ringCanvas, { onShift, onPlace
     // 판정 결과를 화면에 반영한다(judge.js).
     mark(i, info) { marks.set(i, info); },
     clearMarks() { marks.clear(); },
+    // 노트 i가 붙은 물체의 거리(창에서 m)와 판정 시각(ms), 끝나는 시각. 지나가는 차가 노트를 가리는지 볼 때 쓴다(traffic.js).
+    info(i) { const p = placed[i]; return { depth: ROWS[p.kind].depth, time: p.time, end: endOf(p) }; },
+    get count() { return placed.length; },
     // 노트 i의 지금 고리: 화면 위치와 반지름(px). 끄는 노트는 움직이는 점의 고리.
     ringAt(i, now) {
       const p = placed[i];

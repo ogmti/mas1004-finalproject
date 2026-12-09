@@ -16,7 +16,8 @@ const CARD_UNTIL = 5; // 곡 정보 카드가 보이는 곡 시각(초). 그 뒤
 const CARD_FADE = 0.8;
 const CARD_RISE = 0.8; // 곡 정보 카드가 떠오르는 시간(초)
 // 도착 소리(사용자: "마지막 집에 다 왔다 말풍선도 그냥 빼자 그대신 깜빡이 키는 소리나 도착한걸 알 수 있는 소리들을 채우자"):
-// 차가 서기 시작하면 깜빡이 딸깍 소리, 서면 깜빡이를 끄고 기어를 넣는 소리, 시동이 꺼지며 잦아드는 엔진 소리, 마지막에 안전띠 푸는 소리.
+// 사용자: "마지막 도착 사운드에 잡다한거 그냥 빼고 깜빡이 소리랑 페이드아웃만 추가해줘 시동 꺼지는 소리도 아주 작게 들리게 해줘"
+// 차가 서기 시작하면 깜빡이 딸깍 소리가 결과가 나올 때까지 이어지고, 서면 시동이 아주 작게 꺼지며 모든 소리가 천천히 줄어든다.
 const BLINK = 0.42; // 깜빡이 한 번(초)
 const AFTER_STOP = 2.4; // 차가 서고 결과가 나오기까지(초)
 const LINE_IN = [4.5, 6]; // 판정선이 나타나는 곡 시각(카운트다운 전에)
@@ -228,16 +229,13 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
   function arrival() {
     const list = [];
     // 깜빡이: 서기 시작할 때부터 설 때까지 딸깍-딸깍(높고 낮은 소리를 번갈아)
-    for (let t = arrive + 0.3, i = 0; t < stopAt + 0.4; t += BLINK, i++) {
+    for (let t = arrive + 0.3, i = 0; t < stopAt + AFTER_STOP; t += BLINK, i++) {
       list.push({ at: t, play: () => burst(i % 2 ? 1900 : 2600, 9, 0.5, 0.035) });
     }
-    // 깜빡이 끄는 소리(조금 큰 딸깍), 기어를 P에 넣는 소리(묵직한 철컥)
-    list.push({ at: stopAt + 0.45, play: () => burst(1500, 4, 0.7, 0.05) });
-    list.push({ at: stopAt + 0.75, play: () => { burst(500, 2, 0.6, 0.09); burst(1100, 3, 0.3, 0.06, 0.05); } });
-    // 시동 끄기: 낮게 잦아드는 엔진 소리
-    list.push({ at: stopAt + 1.1, play: () => tone(70, 0.09, 1.1, 0, 'sawtooth', 30) });
-    // 안전띠 푸는 소리(딸깍 + 스르륵)
-    list.push({ at: stopAt + 1.9, play: () => { burst(3200, 6, 0.6, 0.03); burst(5000, 1, 0.12, 0.35, 0.06); } });
+    // 시동 끄기: 아주 작고 낮게 잦아드는 소리
+    list.push({ at: stopAt + 0.3, play: () => tone(60, 0.025, 1.2, 0, 'triangle', 28) });
+    // 차가 서면 모든 소리(곡, 깜빡이, 빗소리)가 결과가 나올 때까지 천천히 줄어든다
+    list.push({ at: stopAt, play: () => song.fadeOut(AFTER_STOP) });
     return list.map((e) => ({ ...e, done: false }));
   }
 
@@ -305,14 +303,17 @@ export function createJourney({ scenery, song, notes, chart, source, feedback, e
       const scene = daylight(forced ?? clamp01(s / duration));
       lastScene = scene;
       // 곡 정보 카드
-      card.hidden = s >= CARD_UNTIL + CARD_FADE;
+      const cardGone = s >= CARD_UNTIL + CARD_FADE;
+      if (card.hidden !== cardGone) card.hidden = cardGone; // 바뀔 때만(매 프레임 고치지 않게)
       // 출발하면 0.8초 동안 떠오르고, CARD_UNTIL부터 CARD_FADE 동안 사라진다.
-      const rise = clamp01(s / CARD_RISE);
-      card.style.opacity = Math.min(rise, clamp01(1 - (s - CARD_UNTIL) / CARD_FADE)).toFixed(3);
-      card.style.transform = `translateY(${((1 - rise) ** 2 * 14).toFixed(1)}px)`;
+      if (!cardGone) {
+        const rise = clamp01(s / CARD_RISE);
+        card.style.opacity = Math.min(rise, clamp01(1 - (s - CARD_UNTIL) / CARD_FADE)).toFixed(3);
+        card.style.transform = `translateY(${((1 - rise) ** 2 * 14).toFixed(1)}px)`;
+      }
       // 카운트다운
       const c = counts.findLast((c) => s >= c.at && s < c.at + beat);
-      count.hidden = !c;
+      if (count.hidden !== !c) count.hidden = !c;
       if (c) {
         if (count.textContent !== String(c.n)) {
           count.textContent = c.n;

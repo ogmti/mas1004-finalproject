@@ -280,7 +280,14 @@ export function drawCar(svg, w, h, camera, wave = null) {
       const area = svg.querySelector('#played-area'), shown = svg.querySelector('#shown-area');
       waveShown = (p) => shown.setAttribute('d', plain(xs, xs + (xe - xs) * Math.min(1, Math.max(0, p)), mid + amp * 1.1, mid - amp * 1.1));
       waveShown(1);
-      wavePlayed = (p) => area.setAttribute('d', plain(xs, xs + (xe - xs) * Math.min(1, Math.max(0, p)), mid + amp * 1.1, mid - amp * 1.1));
+      // 채운 부분이 바뀔 때만 고친다. SVG(차 내부 전체)가 매 프레임 다시 그려지면 큰 화면에서 GPU를 많이 쓴다.
+      let lastStep = -1;
+      wavePlayed = (p) => {
+        const step = Math.round(Math.min(1, Math.max(0, p)) * 1000);
+        if (step === lastStep) return;
+        lastStep = step;
+        area.setAttribute('d', plain(xs, xs + (xe - xs) * step / 1000, mid + amp * 1.1, mid - amp * 1.1));
+      };
       wavePlayed(0);
     }
   }

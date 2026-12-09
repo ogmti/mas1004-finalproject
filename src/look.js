@@ -37,7 +37,10 @@ void main(){ float d0=texture2D(depth,vUv).x; if(d0>=0.99999){gl_FragColor=vec4(
  vec3 rv=vec3(cos(ang),sin(ang),0.); vec3 t=rv-n*dot(rv,n); t=length(t)<1e-3?normalize(cross(n,vec3(0.,0.,1.))):normalize(t); vec3 b=cross(n,t); mat3 tbn=mat3(t,b,n);
  float rad=radius*clamp(-p.z/12.,0.6,6.); float occ=0.;
  for(int i=0;i<16;i++){ vec3 s=p+tbn*kernel[i]*rad; vec4 o=proj*vec4(s,1.); o.xy/=o.w; vec2 uv=o.xy*0.5+0.5; if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) continue; vec3 q=vp(uv); if(q.z<s.z+0.02*rad) continue; vec3 v=q-p; float L=length(v); occ+= smoothstep(0.15,0.4,dot(v,n)/max(L,1e-4))*(1.-smoothstep(rad,2.*rad,L)); }
- gl_FragColor=vec4(pow(1.-occ/16.,power),-p.z,0.,1.);}`;
+ float far=smoothstep(70.,130.,-p.z); // 멀리 있는 산과 언덕은 그늘을 넣지 않는다
+ gl_FragColor=vec4(mix(pow(1.-occ/16.,power),1.,far),-p.z,0.,1.);}`;
+// 멀리(130m 넘게) 있는 것은 그늘을 넣지 않는다. 산과 언덕이 겹친 윤곽선을 따라 점무늬 그늘이 생겨서 자글자글해 보였다.
+// 사용자: "언덕 윤곽선도 마찬가지의 문제를 겪고있는거같고 제일 왼쪽 산 능선은 아직 문제가 있는듯"(2026-12-09)
 // AO 잡음 지우기: 4×4 칸(회전 무늬 한 벌)을 평균 내되, 깊이가 많이 다른 칸은 빼서 경계 너머로 번지지 않게 한다.
 // 예전에는 화소마다 무작위로 돌리고 경계와 상관없이 흐려서, 도로 끝 턱 아래에 어두운 얼룩이 줄지어 생겼다(2026-12-08).
 const AOBLUR_FS = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;

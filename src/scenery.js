@@ -447,6 +447,9 @@ function cloud() {
 }
 
 // 양 끝 높이가 이어지는 산등성이
+// 산 능선의 점 개수. 120개(15m 간격)로 이으면 능선이 꺾인 직선으로 보이고 톱니처럼 자글자글했다.
+// 사용자: "단색으로 하는데 산 윤곽선이 자글자글하고 화질이 깨진것처럼 보이는 것만 좀 해결해봐" → 같은 모양을 촘촘한 점(2m 간격)으로 잇는다.
+const RIDGE_STEPS = 900;
 function ridge(width, steps, base, amp, color, fog) {
   const p = [rand(0, 6), rand(0, 6), rand(0, 6)];
   const height = (i) => {
@@ -597,7 +600,7 @@ export function createScenery(scene) {
   const mountainMats = [];
   for (const [z, base, amp, color] of [[-440, 44, 26, 0xb58f86], [-340, 24, 14, 0xa08468]]) {
     const w = 1800;
-    const first = ridge(w, 120, base, amp, color, false);
+    const first = ridge(w, RIDGE_STEPS, base, amp, color, false);
     mountainMats.push(first.material);
     put(far, first, 0, 0, z, w * 2);
     put(far, first.clone(), w, 0, z, w * 2);
@@ -607,7 +610,7 @@ export function createScenery(scene) {
   {
     const ridges = layer('ridge', DRIVE, 600);
     const w = 1000;
-    const first = ridge(w, 120, 7, 5, 0x9a8a4c, true);
+    const first = ridge(w, RIDGE_STEPS, 7, 5, 0x9a8a4c, true);
     mountainMats.push(first.material);
     put(ridges, first, 0, 0, -165, w * 2);
     put(ridges, first.clone(), w, 0, -165, w * 2);

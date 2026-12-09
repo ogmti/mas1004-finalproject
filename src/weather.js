@@ -157,7 +157,10 @@ function createDrops(canvas, low) {
 // 빗소리: 걸러 낸 잡음을 계속 튼다. 차 안에서 듣는 것처럼 높은 소리를 깎는다.
 function createSound(ctx) {
   let src = null, gain = null, lowpass = null, level = 0;
-  const GAIN = 0.16;
+  // 사용자: "비오는 날 빗소리도 더 줄여도 될거같아 차 실내에 있는거니까 빗소리가 더 먹먹하게 들려야 맞을듯"
+  // 창이 닫혀 있으면 작고 낮게(지붕과 유리 너머로 들리는 소리), 창을 내리면 커지고 밝아진다.
+  const GAIN = 0.085, OPEN_GAIN = 2.6; // 닫힘 음량, 다 내렸을 때 배수
+  const cut = (v) => 520 * 9 ** v; // 저음만 남기는 필터: 닫힘 520Hz ~ 다 내림 약 4700Hz
   return {
     start() {
       if (src) return;
@@ -174,10 +177,10 @@ function createSound(ctx) {
         }
       }
       src = new AudioBufferSourceNode(ctx, { buffer: buf, loop: true });
-      const low = lowpass = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1600 + 3400 * level });
-      const high = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 180 });
+      const low = lowpass = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: cut(level) });
+      const high = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 70 });
       gain = new GainNode(ctx, { gain: 0 });
-      gain.gain.linearRampToValueAtTime(GAIN * (1 + 1.6 * level), ctx.currentTime + 1.5);
+      gain.gain.linearRampToValueAtTime(GAIN * (1 + OPEN_GAIN * level), ctx.currentTime + 1.5);
       src.connect(high).connect(low).connect(gain).connect(ctx.master ?? ctx.destination);
       src.start();
     },
@@ -185,8 +188,8 @@ function createSound(ctx) {
     set open(v) {
       level = v;
       if (!gain) return;
-      gain.gain.setTargetAtTime(GAIN * (1 + 1.6 * v), ctx.currentTime, 0.1);
-      lowpass.frequency.setTargetAtTime(1600 + 3400 * v, ctx.currentTime, 0.1);
+      gain.gain.setTargetAtTime(GAIN * (1 + OPEN_GAIN * v), ctx.currentTime, 0.1);
+      lowpass.frequency.setTargetAtTime(cut(v), ctx.currentTime, 0.1);
     },
     stop() {
       if (!src) return;

@@ -21,7 +21,9 @@ export async function loadSong(url, onProgress = () => {}) {
   const buffer = await ctx.decodeAudioData(data);
   // 모든 소리(음악, 효과음)가 지나는 음량 단추(5단계). 다른 모듈은 ctx.master에 연결한다.
   const master = new GainNode(ctx);
-  master.connect(ctx.destination);
+  // 도착할 때 모든 소리를 천천히 줄이는 단계(fadeOut). 음량 설정(master)과 따로 둔다.
+  const fader = new GainNode(ctx);
+  master.connect(fader).connect(ctx.destination);
   ctx.master = master;
   // 신호에 선 동안 곡만 물속처럼 먹먹하게(9단계). 맞힘 소리, 빗소리, 바람 소리는 이 필터를 지나지 않는다.
   const muffle = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 20000, Q: 0.7 });
@@ -60,7 +62,16 @@ export async function loadSong(url, onProgress = () => {}) {
     set volume(v) { master.gain.value = v * v; },
 
     // lead초 뒤에 곡이 시작된다. 그동안 시각은 음수다. offset: 곡의 이 초부터 튼다(개발용).
+    // 모든 소리를 seconds 동안 0으로 줄인다(도착). 다음 play에서 되돌린다.
+    fadeOut(seconds) {
+      const now = ctx.currentTime;
+      fader.gain.cancelScheduledValues(now);
+      fader.gain.setValueAtTime(fader.gain.value, now);
+      fader.gain.linearRampToValueAtTime(0, now + seconds);
+    },
     async play(lead, offset = 0) {
+      fader.gain.cancelScheduledValues(ctx.currentTime);
+      fader.gain.value = 1;
       if (state !== 'idle') return;
       state = 'starting';
       try {

@@ -13,6 +13,7 @@
     background: linear-gradient(#7fa3b5 0%, #c9c3b0 24%, #f3cfa0 42%, #f2b583 54%, #f2b583 100%); }
   canvas, #car { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   /* 신호등 불빛이 창 왼쪽(차 앞쪽)에서 차 안으로 번진다(9단계). 색과 세기는 signal.js가 정한다. */
+  #signal-glow[hidden] { display: none; }
   #signal-glow { position: fixed; inset: 0; pointer-events: none; opacity: 0; mix-blend-mode: screen;
     background: radial-gradient(ellipse 45% 70% at 0% 35%, rgba(var(--signal, 255, 70, 50), 0.6), transparent 70%); }
   #car, #rings, #prints { pointer-events: none; }
@@ -129,13 +130,6 @@
   @keyframes sweep { to { transform: translateX(100%); } }
   @keyframes breathe { 50% { opacity: 0.45; } }
   @keyframes appear { from { opacity: 0; } }
-  /* 운전석에서 건네는 과자 봉지(rest.js). 창 아래 차 안쪽에서 올라온다. */
-  #snack { position: fixed; left: 20vw; bottom: -3vh; width: clamp(140px, 19vw, 260px); pointer-events: none;
-    transform-origin: 70% 100%; filter: drop-shadow(0 6px 10px #2a1e1a66); }
-  #snack[hidden] { display: none; }
-  #snack svg { display: block; width: 100%; height: auto; }
-  .crumb { position: fixed; width: 14px; height: 11px; margin: -5px 0 0 -7px; pointer-events: none; background: #f2c46b;
-    clip-path: polygon(0 30%, 40% 0, 100% 20%, 85% 85%, 30% 100%); box-shadow: inset 0 0 0 2px #c98a3a; }
   /* 차 내부 조작부(6-1단계 5번): 설정 단추(문 안쪽 손잡이)와 창문 스위치. 둘 다 문과 같은 평면에 원근으로 붙인다(car.js).
      그래픽(사용자: "그래픽 업그레이드"): 은색 테두리, 깊게 파인 홈, 크롬 손잡이의 반사, 새긴 글자. */
   #gear, #winsw { position: fixed; z-index: 2; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; box-sizing: border-box;
@@ -216,26 +210,12 @@
 <canvas id="prints"></canvas>
 <canvas id="rings"></canvas>
 <svg id="car" aria-hidden="true"></svg>
-<div id="signal-glow" aria-hidden="true"></div>
+<div id="signal-glow" aria-hidden="true" hidden></div>
 <div id="flash"></div>
-<div id="rest" hidden><button id="rest-photo" type="button">사진 찍기 0/3</button><button id="rest-snack" type="button">과자 먹기</button></div>
+<div id="rest" hidden><button id="rest-photo" type="button">사진 찍기 0/3</button></div>
 <div id="card" hidden><b></b><span></span><span></span></div>
 <p id="count" hidden></p>
 <p id="clock" hidden></p>
-<div id="snack" hidden><svg viewBox="-90 0 210 190" aria-hidden="true">
-  <!-- 운전석에서 뻗은 팔(소매)과 봉지를 쥔 손 -->
-  <path d="M-96 196 L-8 132" stroke="#4a3a32" stroke-width="40" stroke-linecap="round"/>
-  <path d="M-96 196 L-8 132" stroke="#7a8aa0" stroke-width="33" stroke-linecap="round"/>
-  <path d="M14 18 L22 10 L30 18 L38 10 L46 18 L54 10 L62 18 L70 10 L78 18 L86 10 L94 18 L102 10 L108 18
-           L112 150 L8 150 Z" fill="#e2733d" stroke="#4a3a32" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M16 30 H106" stroke="#b8532a" stroke-width="3"/>
-  <ellipse cx="60" cy="86" rx="36" ry="30" fill="#fbe9cb" stroke="#4a3a32" stroke-width="3"/>
-  <path d="M40 92 L52 72 L70 74 L80 92 L62 104 Z" fill="#f2c46b" stroke="#c98a3a" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M30 128 H90" stroke="#fbe9cb" stroke-width="5" stroke-linecap="round"/>
-  <ellipse cx="2" cy="128" rx="17" ry="15" fill="#efc39c" stroke="#4a3a32" stroke-width="3.5"/>
-  <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#4a3a32" stroke-width="7" stroke-linecap="round"/>
-  <path d="M8 116 h14 M10 126 h15 M9 136 h13" stroke="#efc39c" stroke-width="3.5" stroke-linecap="round"/>
-</svg></div>
 <div id="odo" aria-label="달린 거리 0" hidden><span class="drums"></span><span class="unit">km</span></div>
 <button id="winsw" type="button" aria-label="창문 내리기" title="창문 내리기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5h14l2 4v10H4zM6 7v10h12V9.6L16.8 7z"/></svg><span class="rocker"><i>▲</i><i>▼</i></span><span class="lamp"></span></button>
 <button id="gear" type="button" aria-label="설정" title="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.3 2h3.4l.5 2.6c.6.2 1.2.5 1.7.9l2.5-.9 1.7 2.9-2 1.8c.1.6.1 1.3 0 1.9l2 1.8-1.7 2.9-2.5-.9c-.5.4-1.1.7-1.7.9l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.2-.5-1.7-.9l-2.5.9-1.7-2.9 2-1.8c-.1-.6-.1-1.3 0-1.9l-2-1.8 1.7-2.9 2.5.9c.5-.4 1.1-.7 1.7-.9zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" transform="translate(0 1)"/></svg><span class="label">설정</span><span class="lever"></span><span class="lamp"></span></button>
