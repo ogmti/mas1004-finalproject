@@ -37,8 +37,10 @@ const elements = {
 elements.line.style.left = `${LINE * 100}%`; // 판정선(창에 비친 세로선)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 // 해상도: 화면 배율대로 그리되(최대 2), 배율 1인 화면도 1.5배로 그려 줄여서 가장자리를 매끈하게 한다(4-4단계).
-// 휴대폰(LOW)은 1.5배까지만 그린다.
-renderer.setPixelRatio(LOW ? Math.min(devicePixelRatio, 1.5) : Math.min(Math.max(devicePixelRatio, 1.5), 2));
+// 휴대폰(LOW)은 화면 픽셀 1배로 그린다(예전 1.5배. 그릴 점이 약 2.25분의 1).
+// 사용자: "로딩이 엄청 오래 걸리고 플레이하니까 휴대폰 발열이 좀 생기는데" → "휴대폰만 가볍게"(2026-12-10).
+// 풍경이 원래 뿌옇고 부드러워 차이가 작고, 글자와 차 내부는 HTML·SVG라 그대로 선명하다. 빛 번짐 같은 효과는 그대로 둔다.
+renderer.setPixelRatio(LOW ? 1 : Math.min(Math.max(devicePixelRatio, 1.5), 2));
 // 해 그림자(부드러운 가장자리). 그림자 지도는 scenery.js에서 정한다.
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -120,6 +122,8 @@ let carProgress = () => {};
 let loadedPart = 0, carShown = () => {}, revealAt = null;
 const REVEAL = 1400; // 파형이 다 그려지는 시간(ms)
 function resize() {
+  // 휴대폰 브라우저는 화면을 돌린 직후나 주소창이 나타날 때 크기가 늦게 바뀐다. 아래 resizeSoon이 조금 뒤에 다시 맞춘다
+  // (2026-12-10, 실제 휴대폰에서 조작부가 화면 아래로 잘림).
   const w = Math.max(innerWidth, 1), h = Math.max(innerHeight, 1);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
@@ -162,8 +166,20 @@ function resize() {
     if (song && song.state !== 'idle') planTraffic(); // 노트 자리가 바뀌었으니 차 시각도 다시
   }
 }
-addEventListener('resize', resize);
+// 화면을 돌린 뒤 크기가 늦게 정해지는 브라우저가 있어, 돌린 뒤 조금 있다가 한 번 더 맞춘다.
+let settleTimer = 0;
+function resizeSoon() {
+  resize();
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(resize, 400);
+}
+addEventListener('resize', resizeSoon);
+addEventListener('orientationchange', resizeSoon);
+window.visualViewport?.addEventListener('resize', resizeSoon);
 resize();
+// 휴대폰 세로 화면에서는 안내만 보이므로(index.html #rotate) 곡이 흐르고 있으면 멈춘다.
+const portraitPhone = matchMedia('(orientation: portrait) and (max-width: 599px)');
+portraitPhone.addEventListener('change', () => { if (portraitPhone.matches) pause(); });
 
 // 메뉴(6단계): 처음 화면(제목, 플레이, 설정) → 날씨 고르기 → 출발. 멈춤, 도착, 설정 화면도 같은 자리에 나온다.
 const titleEl = document.getElementById('title');
@@ -186,7 +202,8 @@ function showMenu(next, text = '') {
   menu.classList.toggle('arrived', next === 'arrived');
   // 처음 화면(과 거기서 연 설정)에서는 설정 단추를 감추고, 플레이를 누르면 나온다(사용자 요청).
   gearEl.hidden = next === 'title' || (next === 'settings' && backTo === 'title');
-  winEl.hidden = gearEl.hidden;
+  // 도착하면 창문 스위치는 쓸 일이 없고, 낮은 화면에서 사진 상자를 가려서 감춘다(2026-12-10).
+  winEl.hidden = gearEl.hidden || next === 'arrived';
   odoEl.hidden = gearEl.hidden;
   document.body.classList.toggle('front', gearEl.hidden);
   if (next === 'title' && song) carProgress(0); // 처음 화면의 파형은 아직 아무 데도 지나지 않은 모습 // 진행 표시도 같이 감춘다
@@ -581,7 +598,8 @@ async function load() {
   resize();
   revealAt = performance.now(); // 파형이 왼쪽부터 그려진다
   carShown(0);
-  showMenu('title', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤');
+  // 사용자(휴대폰에서 해 보고): 끄는 노트도 노트 자리를 정확히 눌러야 하는 줄 알았다 → "슬라이더는 안내 문구만 쓰자"
+  showMenu('title', '빛나는 물체가 창의 세로선을 지날 때 화면 아무 데나 클릭(또는 Z, X 키, 터치) · 스페이스 키로 잠시 멈춤\n길게 빛나는 줄은 끝날 때까지 누르고 있기만 하면 돼요. 손가락으로 따라가지 않아도 괜찮아요.');
 }
 showMenu('title', '잠시만 기다려 주세요');
 load().catch(fail);

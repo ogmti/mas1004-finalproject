@@ -56,7 +56,7 @@
   #items button:hover, #items button:focus-visible { color: #ffe2a8; outline: none; }
   #items button:disabled { opacity: 0.6; cursor: default; }
   #items button small { display: block; font-size: 0.6em; font-weight: 600; opacity: 0.85; }
-  #message { margin: 0; max-width: 80vw; text-align: center; color: #fffaf0; font-size: 14px; text-shadow: 0 1px 6px #3a2c26; }
+  #message { margin: 0; max-width: 80vw; text-align: center; white-space: pre-line; line-height: 1.5; color: #fffaf0; font-size: 14px; text-shadow: 0 1px 6px #3a2c26; }
   /* 출발할 때의 곡 정보(화면 가운데에 크게, 개선 목록 31번)와 첫 노트 앞의 카운트다운 */
   #card { position: fixed; left: 50%; top: 42%; translate: -50% -50%; width: max-content; max-width: 86vw; text-align: center;
     padding: 0; font-family: system-ui, sans-serif; color: #fbe9cb; pointer-events: none;
@@ -84,6 +84,13 @@
     color: #e7b56a; background: #2a201c; border-radius: 4px; pointer-events: none; font-variant-numeric: tabular-nums;
     box-shadow: inset 0 1px 2px #000a, 0 1px 0 #ffffff22; text-shadow: 0 0 4px #e7b56a66; }
   #clock[hidden] { display: none; }
+  /* 휴대폰 세로 화면 안내(사용자: "휴대폰 세로로는 플레이 불가능하게 해두자"). 짧은 변이 600px 미만인 세로 화면만. */
+  #rotate { display: none; position: fixed; inset: 0; z-index: 1000; place-content: center; text-align: center; gap: 14px;
+    padding: 24px; background: #2a201c; color: #fbe9cb; font-size: 18px; line-height: 1.5; }
+  #rotate .icon { width: 64px; height: 64px; margin: 0 auto; animation: turn 2.4s ease-in-out infinite; }
+  #rotate small { color: #cbb69a; font-size: 14px; }
+  @keyframes turn { 0%, 30% { transform: rotate(0deg); } 60%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) and (max-width: 599px) { #rotate { display: grid; } }
   /* 창 유리(창 윤곽으로 잘라 둔다, main.js). 평소엔 거의 투명하고, 창문을 내리면 아래로 내려간다(rest.js). */
   #glass { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   #pane, #drops { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -105,6 +112,18 @@
   #album { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px 12px;
     background: #fbe9cbee; border-radius: 12px; color: #4a3a32; max-width: 94vw; box-sizing: border-box; }
   #album[hidden] { display: none; }
+  /* 낮은 화면(휴대폰 가로)에서 도착 화면의 사진 상자와 점수판이 겹쳤다: 메뉴가 화면 높이에 맞추려고 상자를 눌러 줄였기 때문.
+     상자는 줄이지 않고(넘치면 메뉴가 스크롤된다), 높이가 낮으면 점수와 버튼은 왼쪽, 사진은 오른쪽에 나란히 둔다(왼쪽 아래 설정 단추에 사진이 가리지 않게)(2026-12-10, 사용자 휴대폰 스크린숏). */
+  #menu > * { flex-shrink: 0; }
+  @media (max-height: 520px) {
+    #menu:has(#album:not([hidden])) { display: grid; grid-template-columns: auto auto; justify-content: center; align-content: safe center;
+      justify-items: center; column-gap: 24px; row-gap: 8px; }
+    #menu:has(#album:not([hidden])) > * { grid-column: 1; }
+    #menu:has(#album:not([hidden])) > #album { grid-column: 2; grid-row: 1 / span 6; align-self: center; max-width: 52vw; }
+    #album img, #album .developing { width: clamp(120px, 20vw, 200px); }
+    #album h2 { font-size: 14px; }
+    #album .status { font-size: 12px; max-width: 46vw; }
+  }
   #album h2 { margin: 0; font-size: 16px; }
   #album .styles { display: flex; gap: 8px; }
   #album button, #album .save { font: inherit; text-decoration: none; font-size: 14px; padding: 5px 12px; color: #4a3a32; background: #fffaf0;
@@ -139,7 +158,7 @@
   #gear { width: 124px; height: 46px; padding: 0 10px 0 12px; border-radius: 23px; gap: 8px; }
   /* 주행거리계(점수): 문 띠에 박힌 작은 계기. 숫자 바퀴가 굴러 올라간다. 좋음 +2, 괜찮음 +1 */
   /* 창턱 띠 면에 바로 새긴 숫자(상자 없이). 네 모서리는 car.js가 띠의 위아래 선에 맞춘다. */
-  #odo { position: fixed; z-index: 2; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box; pointer-events: none;
+  #odo { position: fixed; z-index: 1; /* 메뉴(같은 1, 뒤에 나옴)보다 아래: 도착 화면 점수판을 가리지 않게 */ left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box; pointer-events: none;
     display: flex; align-items: center; justify-content: flex-start; gap: 0.3em; padding: 0; color: #e9d6b8; }
   #odo .unit { font: 600 calc(var(--drum, 22px) * 0.5) system-ui, sans-serif; opacity: 0.6; text-shadow: 0 -1px 0 #000a, 0 1px 0 #ffffff1f; }
   #odo .drums { display: flex; gap: 1px; }
@@ -212,6 +231,8 @@
 <svg id="car" aria-hidden="true"></svg>
 <div id="signal-glow" aria-hidden="true" hidden></div>
 <div id="flash"></div>
+<div id="rotate" role="alert"><svg class="icon" viewBox="0 0 64 64" aria-hidden="true"><rect x="20" y="6" width="24" height="52" rx="5" fill="none" stroke="#fbe9cb" stroke-width="3"/><circle cx="32" cy="51" r="2.2" fill="#fbe9cb"/></svg>
+<p>휴대폰을 가로로 돌려서 플레이해 주세요</p><small>가로로 넓은 화면(16:9, 16:10)에서 가장 잘 보여요</small></div>
 <div id="rest" hidden><button id="rest-photo" type="button">사진 찍기 0/3</button></div>
 <div id="card" hidden><b></b><span></span><span></span></div>
 <p id="count" hidden></p>

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "game", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "8000", "--bind", "127.0.0.1"], "port": 8000 }
+    { "name": "game", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "8000", "--bind", "127.0.0.1"], "port": 8000 },
+    { "name": "game-phone", "runtimeExecutable": "python3", "runtimeArgs": ["serve.py"], "port": 8001 }
   ]
 }

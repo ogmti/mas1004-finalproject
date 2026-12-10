@@ -77,7 +77,9 @@ export function drawCar(svg, w, h, camera, wave = null) {
   const vp = new THREE.Vector3(-1e6, camera.position.y, 0).project(camera);
   const lineY = (leftY, x) => vp.y + ((leftY - vp.y) * (x - vp.x)) / (-1 - vp.x);
   const topY = edgeAtLeft(vp, 1, AREA.top);
-  const bottomY = edgeAtLeft(vp, -1, AREA.bottom);
+  // 낮은 화면(휴대폰 가로, 넓고 낮은 창)은 같은 넓이 비율이면 창 아래 문이 너무 얇아 조작부가 들어갈 자리가 없다.
+  // 문의 평균 높이가 60px 이상 되도록 아래 창틀 비율을 늘린다(높이 700px 넘는 보통 화면은 그대로).
+  const bottomY = edgeAtLeft(vp, -1, Math.max(AREA.bottom, 60 / h));
 
   const a = onPlane(camera, PILLAR.bottom, lineY(bottomY, PILLAR.bottom), D);
   const b = onPlane(camera, PILLAR.top, lineY(topY, PILLAR.top), D);
@@ -203,7 +205,7 @@ export function drawCar(svg, w, h, camera, wave = null) {
     S = (pt) => { const [x, y] = S0(pt); return [x + dx, y + dy]; };
     qs = q.map(S);
     [bw, bh] = size(qs);
-    return { bw, bh, rect, S, transform: homography(qs, bw, bh) };
+    return { bw, bh, rect, S, q: qs, transform: homography(qs, bw, bh) };
   };
   const gear = panel();
   let wavePlayed = () => {};
@@ -233,6 +235,30 @@ export function drawCar(svg, w, h, camera, wave = null) {
     const ow = (Math.hypot(rq[1][0] - rq[0][0], rq[1][1] - rq[0][1]) + Math.hypot(rq[2][0] - rq[3][0], rq[2][1] - rq[3][1])) / 2;
     const oh = (Math.hypot(rq[3][0] - rq[0][0], rq[3][1] - rq[0][1]) + Math.hypot(rq[2][0] - rq[1][0], rq[2][1] - rq[1][1])) / 2;
     gear.odo = { bw: ow, bh: oh, transform: homography(rq, ow, oh) };
+
+    // 조작부가 화면 밖으로 나가지 않게 한다(2026-12-10, 사용자: "나머지는 다 비율에 따라 조작부가 화면에 들어오게 조정해야 할 것 같아").
+    // 설정 단추와 창문 스위치: 창 쪽(위)으로 밀면 유리를 가리므로, 왼쪽 위 모서리를 둔 채 문 안에 들어오게 줄인다(최소 0.6배).
+    // 그래도 넘치면 그때만 민다. 주행거리계는 창턱 띠에 붙어 있어 따로, 넘칠 때만 민다.
+    const M = 6;
+    const box = (qs) => { const xs = qs.flat().map((p) => p[0]), ys = qs.flat().map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+    const fit = (qs, shrink) => {
+      const [gx0, gy0, gx1, gy1] = box(qs);
+      const k = shrink ? Math.max(0.6, Math.min(1, (h - M - gy0) / (gy1 - gy0), (w - M - gx0) / (gx1 - gx0))) : 1;
+      const ex1 = gx0 + (gx1 - gx0) * k, ey1 = gy0 + (gy1 - gy0) * k;
+      const tx = Math.max(0, M - gx0) + Math.min(0, w - M - ex1), ty = Math.max(0, M - gy0) + Math.min(0, h - M - ey1);
+      if (k === 1 && !tx && !ty) return null;
+      return ([x, y]) => [gx0 + (x - gx0) * k + tx, gy0 + (y - gy0) * k + ty];
+    };
+    const put = (qq, move) => {
+      const m = qq.map(move);
+      const bw = (Math.hypot(m[1][0] - m[0][0], m[1][1] - m[0][1]) + Math.hypot(m[2][0] - m[3][0], m[2][1] - m[3][1])) / 2;
+      const bh = (Math.hypot(m[3][0] - m[0][0], m[3][1] - m[0][1]) + Math.hypot(m[2][0] - m[1][0], m[2][1] - m[1][1])) / 2;
+      return { bw, bh, transform: homography(m, bw, bh) };
+    };
+    const moveButtons = fit([gear.q, q], true);
+    if (moveButtons) { Object.assign(gear, put(gear.q, moveButtons)); gear.win = put(q, moveButtons); }
+    const moveOdo = fit([rq], false);
+    if (moveOdo) gear.odo = put(rq, moveOdo);
   }
 
   // 시계(6-1단계 4번): 창밖 왼쪽 위에 떠 있던 곡 시간을 위쪽 창틀, 파형 앞에 새긴다. 같은 평면에 matrix3d로 붙인다.
@@ -242,7 +268,14 @@ export function drawCar(svg, w, h, camera, wave = null) {
     const q = [[cs, mid + ch], [cs + cw, mid + ch], [cs + cw, mid - ch], [cs, mid - ch]].map(([x, y]) => screen(new THREE.Vector3(x, y, z)));
     const bw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
     const bh = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
-    return { bw, bh, transform: homography(q, bw, bh) };
+    // 넓고 낮은 화면, 휴대폰 가로에서는 창틀이 얇아 시계가 10px 남짓으로 읽기 어려웠다. 높이 18px까지는 키운다(왼쪽 끝 기준).
+    const g = Math.max(1, 18 / bh);
+    if (g === 1) return { bw, bh, transform: homography(q, bw, bh) };
+    const ox = q[0][0], oy = (q[0][1] + q[3][1]) / 2;
+    let big = q.map(([x, y]) => [ox + (x - ox) * g, oy + (y - oy) * g]);
+    const down = Math.max(0, 3 - Math.min(...big.map((p) => p[1]))); // 화면 위로 나가면 내린다
+    big = big.map(([x, y]) => [x, y + down]);
+    return { bw: bw * g, bh: bh * g, transform: homography(big, bw * g, bh * g) };
   })();
 
   // 곡 진행 표시(6-1단계 2번): 곡의 소리 크기(wave, 0~1)를 막대로 새긴다. 지나온 부분만 따뜻한 색으로 채운다.
