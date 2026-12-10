@@ -257,7 +257,7 @@ async function go(kind) {
   weatherKind = kind;
   scenery.setWet(kind === 'rain');
   weather.set(kind, song.ctx);
-  moose.setAudio(song.ctx); // 무스 발소리
+  giant.setAudio(song.ctx); // 거인 발소리
   // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다. 그 시간에 따라 물체 자리가 바뀌므로 몇 번 맞춰 본다.
   let lead = 0.1;
   for (let k = 0; k < 4; k++) {

@@ -20,11 +20,11 @@ const DELAY = 40; // 신호가 없는 곡이면 출발하고 몇 초 뒤
 // stoop: 허리를 앞으로 숙인 정도(라디안), arm: 팔 길이 배율. 모두 곡이 끝나기 전(약 145초)에 오른쪽 밖으로 나간다.
 const GIANTS = [
   // 지금까지의 거인: 꼿꼿하게, 키 약 80m(100m는 창 위 끝에 머리가 닿았다). 셋 중 가장 또렷하다.
-  { z: -390, size: 0.8, blend: 0.55, walk: 9, stride: 0.22, wait: 0, stoop: 0.04, arm: 1, phase: 0 },
+  { z: -390, size: 0.8, blend: 0.55, walk: 9, stride: 0.22, wait: 0, stoop: 0.04, arm: 1, phase: 0, loud: 0.38 },
   // 뒷산 바로 앞의 먼 거인: 작고 가장 흐리게. 거의 안개와 하나.
-  { z: -432, size: 0.55, blend: 0.3, walk: 11, stride: 0.26, wait: 4, stoop: 0.02, arm: 1, phase: 1.7 },
+  { z: -432, size: 0.55, blend: 0.3, walk: 11, stride: 0.26, wait: 4, stoop: 0.02, arm: 1, phase: 1.7, loud: 0 },
   // 구부정한 거인: 키는 더 크고(약 100m) 등을 말아 고개를 앞으로 내밀었다. 팔이 더 길고 걸음이 느릿하다. 첫 거인보다 조금 멀고 흐리다.
-  { z: -408, size: 1.0, blend: 0.44, walk: 9, stride: 0.17, wait: 9, stoop: 0.42, arm: 1.18, phase: 3.1 },
+  { z: -408, size: 1.0, blend: 0.44, walk: 9, stride: 0.17, wait: 9, stoop: 0.42, arm: 1.18, phase: 3.1, loud: 0.45 },
 ];
 const THIGH = 25, SHIN = 25; // 다리 길이(m)
 const HIP = THIGH + SHIN - 1; // 발이 땅에 살짝 묻히게
@@ -94,6 +94,71 @@ function body(mat, { stoop, arm: armLen }) {
   return { group: g, torso, chest, head, arms, legs };
 }
 
+// 거인 발소리(2026-12-10). 사용자: "무스 발자국 소리는 지금대로 좋고 거인 지나갈때는 소리 조금 더 크게 나도 좋을 것 같아"
+// 다시(12-11): "소리가 너무 별로다 둘 다 / 좀 더 웅장한 소리를 원했는데 한번만 수정해보고 어려우면 그냥 빼자"
+// 웅장하게: 땅을 딛는 둔한 충격 + 아래로 떨어지는 큰 북 같은 몸통 소리(살짝 일그러뜨려 작은 스피커에서도 울림이 들린다)
+// + 아주 낮은 울림 + 흙이 부서지며 오래 우르릉. 모두 산골짜기에 퍼지는 긴 울림(잔향)을 지나 먼 곳에서 나는 소리가 된다.
+// 소리 크기(loud)는 GIANTS에: 앞쪽 큰 둘만 소리를 내고 가장 먼 거인은 조용하다(셋이 다 울리면 너무 많다).
+function noiseBuffer(ctx, sec, curve) {
+  const len = Math.floor(ctx.sampleRate * sec);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** curve;
+  return buf;
+}
+// 골짜기 울림: 4초에 걸쳐 잦아드는 잡음을 울림 모양으로 쓴다(높은 소리는 먼저 사라지게 두 겹)
+function valley(ctx) {
+  const len = Math.floor(ctx.sampleRate * 4);
+  const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const k = i / len;
+      lp += ((Math.random() * 2 - 1) - lp) * (0.08 + 0.3 * (1 - k)); // 뒤로 갈수록 더 먹먹하게
+      d[i] = lp * Math.exp(-k * 5) * (i < ctx.sampleRate * 0.05 ? i / (ctx.sampleRate * 0.05) : 1);
+    }
+  }
+  return new ConvolverNode(ctx, { buffer: ir });
+}
+const SATURATE = new Float32Array(1024).map((_, i) => Math.tanh(((i / 1023) * 2 - 1) * 2.5));
+function rumble(ctx, out, gain, pan) {
+  const t = ctx.currentTime;
+  const p = new StereoPannerNode(ctx, { pan: Math.max(-1, Math.min(1, pan)) * 0.7 });
+  const g = new GainNode(ctx, { gain });
+  g.connect(p).connect(out);
+  const env = (node, peak, attack, decay) => {
+    const e = new GainNode(ctx, { gain: 0.0001 });
+    e.gain.exponentialRampToValueAtTime(peak, t + attack);
+    e.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    node.connect(e).connect(g);
+    return e;
+  };
+  // 몸통: 큰 북처럼 아래로 떨어지는 음을 살짝 일그러뜨린다
+  const body = new OscillatorNode(ctx, { type: 'sine', frequency: 68 });
+  body.frequency.exponentialRampToValueAtTime(30, t + 0.9);
+  const shaper = new WaveShaperNode(ctx, { curve: SATURATE });
+  body.connect(shaper);
+  env(shaper, 0.9, 0.025, 1.4);
+  body.start(t); body.stop(t + 1.6);
+  // 아주 낮은 울림(바닥이 꺼지는 느낌)
+  const sub = new OscillatorNode(ctx, { type: 'sine', frequency: 34 });
+  sub.frequency.exponentialRampToValueAtTime(24, t + 1.8);
+  env(sub, 0.8, 0.06, 2);
+  sub.start(t); sub.stop(t + 2.2);
+  // 딛는 충격: 짧은 잡음을 걸러 둔하게
+  const hit = new AudioBufferSourceNode(ctx, { buffer: noiseBuffer(ctx, 0.25, 3) });
+  const hf = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 700 });
+  hf.frequency.exponentialRampToValueAtTime(150, t + 0.2);
+  hit.connect(hf);
+  env(hf, 0.7, 0.01, 0.3);
+  hit.start(t);
+  // 흙이 부서지며 오래 우르릉
+  const crumble = new AudioBufferSourceNode(ctx, { buffer: noiseBuffer(ctx, 2.5, 1.2) });
+  env(crumble.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 260, Q: 0.7 })), 0.45, 0.15, 2.3);
+  crumble.start(t);
+}
+
 export function createGiant(scenery, camera) {
   const { backdrop } = scenery;
   const { mountains } = scenery.sky; // [뒷산, 앞산, 언덕] 재질(시간에 따라 색이 바뀐다)
@@ -119,6 +184,7 @@ export function createGiant(scenery, camera) {
 
   let first = null; // 이번 판에서 처음 본 동물 시계
   const seen = new THREE.Vector3();
+  let ctx = null, out = null; // 발소리(setAudio로 받은 소리 장치). 먼 바깥 소리라 무스보다 더 먹먹하게 걸러 낸다.
 
   function reset() {
     first = null;
@@ -126,6 +192,7 @@ export function createGiant(scenery, camera) {
       g.group.visible = false;
       g.start = g.ready = null;
       g.done = false;
+      g.steps = undefined;
     }
   }
 
@@ -147,9 +214,26 @@ export function createGiant(scenery, camera) {
     g.group.position.y = -g.size * (THIGH + SHIN) * (1 - Math.cos(LEG_SWING * Math.sin(u)));
     g.torso.rotation.z = -g.stoop * 0.4 + Math.sin(u * 2) * 0.012;
     g.head.rotation.z = g.stoop * 0.9 + Math.sin(u * 2 + 0.8) * 0.03;
+    // 발이 땅에 닿는 순간(앞으로 나간 다리가 가장 앞에 온 때): 한 주기에 두 번
+    const n = Math.floor((u - Math.PI / 2) / Math.PI);
+    if (g.steps !== undefined && n !== g.steps && ctx && g.loud > 0) {
+      g.group.getWorldPosition(seen);
+      seen.project(camera);
+      if (Math.abs(seen.x) < 1.25) rumble(ctx, out, g.loud, seen.x * 0.8);
+    }
+    g.steps = n;
   }
 
   return {
+    setAudio(audio) {
+      if (ctx === audio || !audio) return;
+      ctx = audio;
+      // 마른 소리 조금 + 골짜기 울림 많이: 먼 곳에서 크게 울려 퍼지는 소리
+      const dest = ctx.master ?? ctx.destination;
+      out = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1200 });
+      out.connect(new GainNode(ctx, { gain: 0.45 })).connect(dest);
+      out.connect(valley(ctx)).connect(new GainNode(ctx, { gain: 1.1 })).connect(dest);
+    },
     // time: 풍경 시각, haltAt: 신호에 선 풍경 시각(없으면 null), life: 동물 시계(초), rain: 비 오는 날인지
     update(time, haltAt, life, rain) {
       if (!rain) {

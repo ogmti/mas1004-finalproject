@@ -5,7 +5,7 @@
 // → 나타나고 사라지게 하지 않는다. 무스는 풍경 속에 서서 차와 같은 쪽(화면 왼쪽)으로 걷고, 차가 더 빨라서
 //   화면 왼쪽 끝에서 엉덩이부터 들어와 차가 앞질러 가며 오른쪽으로 지나간다. 차가 서 있는 동안에는 무스가 왼쪽으로 조금 걸어간다.
 // 물체 x = 놓인 자리 + DRIVE × (풍경 시각 - 선 풍경 시각) - 걸어간 거리.
-// 발이 땅에 닿을 때 발소리가 난다. 멀수록 작고, 화면 자리에 따라 왼쪽/오른쪽에서 들린다.
+// 발소리는 뺐다(2026-12-11, 사용자: "무스 발소리는 빼고").
 import * as THREE from 'three';
 import { DRIVE } from './road.js';
 
@@ -80,29 +80,6 @@ function moose(mats, calf) {
   return { group: g, legs, head };
 }
 
-// 발소리 하나: 젖은 땅을 딛는 낮고 둔한 소리(짧은 저음 + 걸러 낸 잡음). gain 크기, pan -1 왼쪽 ~ 1 오른쪽.
-function thud(ctx, out, gain, pan) {
-  const t = ctx.currentTime;
-  const g = new GainNode(ctx, { gain: 0 });
-  g.gain.linearRampToValueAtTime(gain, t + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-  const p = new StereoPannerNode(ctx, { pan: Math.max(-1, Math.min(1, pan)) });
-  g.connect(p).connect(out);
-  const tone = new OscillatorNode(ctx, { type: 'sine', frequency: 75 });
-  tone.frequency.exponentialRampToValueAtTime(42, t + 0.3);
-  tone.connect(g);
-  tone.start(t);
-  tone.stop(t + 0.4);
-  const len = Math.floor(ctx.sampleRate * 0.2);
-  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2;
-  const noise = new AudioBufferSourceNode(ctx, { buffer: buf });
-  const nGain = new GainNode(ctx, { gain: 0.6 });
-  noise.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 420 })).connect(nGain).connect(g);
-  noise.start(t);
-}
-
 export function createMoose(scene, camera, scenery) {
   const mats = {};
   for (const k of Object.keys(COLORS)) mats[k] = new THREE.MeshStandardMaterial({ roughness: 1 });
@@ -148,8 +125,6 @@ export function createMoose(scene, camera, scenery) {
     });
   }
 
-  // 발소리(setAudio로 받은 소리 장치). 바깥 소리라 조금 먹먹하게 걸러 낸다.
-  let ctx = null, out = null;
   const seen = new THREE.Vector3();
 
   // 걸은 거리: 실제 시간으로 늘 같은 빠르기로 걷는다. 풍경 시각(time)은 달릴 때 1초에 1씩, 서 있을 때는 멈추므로
@@ -171,15 +146,6 @@ export function createMoose(scene, camera, scenery) {
     m.head.rotation.z = Math.sin(u * 2) * 0.025;
     const dip = (UPPER + LOWER) * (1 - Math.cos(SWING * Math.sin(u)));
     m.group.position.y = -dip * m.group.scale.y;
-    // 발이 땅에 닿는 순간(앞으로 나간 다리가 가장 앞에 온 때): 한 주기에 두 번
-    const n = Math.floor((u - Math.PI / 2) / Math.PI);
-    if (m.steps !== undefined && n !== m.steps && ctx) {
-      m.group.getWorldPosition(seen);
-      const dist = seen.distanceTo(camera.position);
-      seen.project(camera);
-      if (Math.abs(seen.x) < 1.3) thud(ctx, out, Math.min(0.9, 0.55 * (90 / dist) ** 1.3) * (m === calf ? 0.7 : 1), seen.x * 0.8);
-    }
-    m.steps = n;
   }
 
   return {
@@ -189,12 +155,6 @@ export function createMoose(scene, camera, scenery) {
       paint();
       shape();
     },
-    setAudio(audio) {
-      if (ctx === audio || !audio) return;
-      ctx = audio;
-      out = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 900 });
-      out.connect(ctx.master ?? ctx.destination);
-    },
     // time: 풍경 시각, haltAt: 차가 선 풍경 시각(없으면 null), life: 동물 시계(초), rain: 비 오는 날인지
     update(time, haltAt, life, rain) {
       keepClear(rain ? haltAt : null);
@@ -203,7 +163,6 @@ export function createMoose(scene, camera, scenery) {
         herd.visible = false;
         still = 0;
         last = null;
-        big.steps = calf.steps = undefined;
         return;
       }
       if (last) {
@@ -216,10 +175,7 @@ export function createMoose(scene, camera, scenery) {
       // 화면 밖(양옆으로 넉넉히)이면 그리지 않는다. 경계가 화면 밖이라 뚝 나타나거나 사라지지 않는다.
       seen.copy(herd.position).project(camera);
       herd.visible = seen.x > -2.2 && seen.x < 2.2;
-      if (!herd.visible) {
-        big.steps = calf.steps = undefined;
-        return;
-      }
+      if (!herd.visible) return;
       for (const m of [big, calf]) step(m, clock);
     },
     hide() {
@@ -227,7 +183,6 @@ export function createMoose(scene, camera, scenery) {
       herd.visible = false;
       still = 0;
       last = null;
-      big.steps = calf.steps = undefined;
     },
   };
 }
