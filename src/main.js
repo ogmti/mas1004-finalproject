@@ -8,6 +8,7 @@ import { loadSong } from './song.js';
 import { createSignal } from './signal.js';
 import { createMoose } from './moose.js';
 import { createGiant } from './giant.js';
+import { createFlyers } from './flyers.js';
 import { createTraffic } from './traffic.js';
 import { createJudge } from './judge.js';
 import { createFeedback } from './feedback.js';
@@ -60,6 +61,7 @@ camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에
 const scenery = createScenery(scene);
 const moose = createMoose(scene, camera, scenery); // 비 오는 날 먼 곳의 말코손바닥사슴
 const giant = createGiant(scenery, camera); // 비 오는 날 산 너머의 거인
+const flyers = createFlyers(scenery, camera); // 하늘을 가로지르는 새 떼(맑은 날)와 용(비 오는 날)
 // 사실적인 하늘과 빛, 다듬기(look.js). 곡을 불러오기 전에도 늦은 오후의 하늘로 그린다.
 const look = createLook(renderer, scene, camera, { low: LOW });
 // 날씨(6단계): 창밖 빗줄기, 창 유리의 빗방울, 빗소리
@@ -393,10 +395,12 @@ renderer.setAnimationLoop((now) => {
     signal.update(time, journey.haltAt, journey.halt && songTime >= journey.halt.go - 0.3 ? 'green' : 'red', journey.halted(songTime));
     moose.update(time, journey.haltAt, life, weatherKind === 'rain');
     giant.update(time, journey.haltAt, life, weatherKind === 'rain');
+    flyers.update(time, journey.haltAt, life, weatherKind === 'rain');
   } else {
     signal?.hide();
     moose.hide();
     giant.hide();
+    flyers.hide();
     traffic.hide();
   }
   weather.update(state === 'paused' ? 0 : step, DRIVE * (time - before));
@@ -441,7 +445,7 @@ if (debug) {
   info.hidden = false;
   // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
   window.longWay = {
-    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart, traffic, moose, giant,
+    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart, traffic, moose, giant, flyers,
     get song() { return song; },
     get notes() { return notes; },
     get judge() { return judge; },
