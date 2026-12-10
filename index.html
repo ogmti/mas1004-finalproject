@@ -51,6 +51,8 @@
   #items { display: flex; flex-direction: column; align-items: center; gap: 2px; }
   #items button { position: relative; font: inherit; font-size: clamp(18px, 2.1vw, 24px); font-weight: 700; color: #fffaf0;
     background: none; border: 0; padding: 6px 26px; cursor: pointer; text-shadow: 0 2px 8px #3a2c26cc; letter-spacing: 0.02em; }
+  #items button small { display: block; font-size: clamp(12px, 1.25vw, 15px); font-weight: 400; opacity: 0.82; margin-top: 2px; letter-spacing: 0; }
+  #items:has(small) { gap: 10px; }
   #items button::before { content: '›'; position: absolute; left: 4px; opacity: 0; transition: opacity 0.15s, transform 0.15s; transform: translateX(-4px); }
   #items button:hover::before, #items button:focus-visible::before { opacity: 1; transform: none; }
   #items button:hover, #items button:focus-visible { color: #ffe2a8; outline: none; }

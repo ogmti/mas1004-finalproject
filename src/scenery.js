@@ -413,6 +413,65 @@ function bale(look = 0) {
   return g;
 }
 
+// 들판을 걷는 양 떼(2026-12-10, 교수님 피드백: 풍경이 모두 규칙적이고 정적이라 불규칙하게 나타나 움직이는 동물이 있으면 좋겠다.
+// 사용자: "소 말고 양만 들판을 걷게 하고(이거부터)", "울타리에 갇혀 있고 사각형이라 동물인지 눈에 잘 들어오지가 않네" → 울타리 없이,
+// 둥근 털 뭉치 몸으로 만든다. 노트가 아니라 들판에 가끔(불규칙하게) 나타나는 풍경이다.
+const FLEECE = blob(LOW ? 1 : 2, 2.2, 0.16); // 울퉁불퉁한 털 뭉치
+const ROUND = new THREE.SphereGeometry(1, LOW ? 10 : 16, LOW ? 8 : 12);
+const LEG = new THREE.CylinderGeometry(1, 0.8, 1, 6).translate(0, -0.5, 0); // 위(엉덩이)를 축으로 흔든다
+function sheep(r) {
+  const g = new THREE.Group();
+  const wool = r() < 0.12 ? 0x6b5a50 : 0xf2ece0; // 가끔 검은 양
+  const face = 0x3b302b;
+  for (const [x, y, sx] of [[-0.25, 0.78, 0.5], [0.2, 0.8, 0.52], [0, 0.92, 0.45]]) add(g, FLEECE, wool, [x, y, 0], [sx, 0.38, 0.4]);
+  const legs = [];
+  for (const [x, z] of [[-0.38, -0.17], [-0.38, 0.17], [0.38, -0.17], [0.38, 0.17]]) legs.push(add(g, LEG, face, [x, 0.6, z], [0.06, 0.6, 0.06]));
+  const head = new THREE.Group();
+  add(head, ROUND, face, [0.18, 0, 0], [0.24, 0.17, 0.16]);
+  add(head, FLEECE, wool, [0.02, 0.1, 0], [0.16, 0.12, 0.15]); // 이마의 털
+  for (const z of [-0.15, 0.15]) add(head, ROUND, face, [0.05, 0.06, z], [0.1, 0.04, 0.06]).rotation.x = z > 0 ? 0.5 : -0.5; // 귀
+  head.position.set(0.62, 0.95, 0);
+  g.add(head);
+  return { group: g, legs, head };
+}
+// 양 떼 하나(2~5마리). 걸어가지 않고 제자리에서 풀을 뜯는다(사용자: "굳이 걸어갈 필요는 없을거같아 그냥 제자리에서 고개 움직이면서
+// 풀 뜯는 정도만"). 양마다 고개를 숙여 풀을 뜯다가(작게 끄덕이며 씹고) 가끔 천천히 고개를 들어 두리번거린다.
+// 움직임은 모두 부드러운 곡선으로 잇고, 양마다 길이와 시작이 달라 같이 움직이지 않는다. alive(초)를 따른다.
+function flock(look = 0) {
+  const r = lookRand(look + 11);
+  const g = new THREE.Group();
+  const n = 2 + Math.floor(r(0, 4));
+  const members = [];
+  const ease = (u) => u * u * (3 - 2 * u);
+  for (let i = 0; i < n; i++) {
+    const m = sheep(r);
+    m.group.position.set(r(-4, 4), 0, r(-2, 2));
+    m.group.rotation.y = (r() < 0.5 ? 0 : Math.PI) + r(-0.7, 0.7); // 대체로 옆모습
+    m.group.scale.setScalar(r(0.9, 1.1) * 1.2);
+    // 다리는 조금씩 다르게 벌려 둔다(서 있는 자세)
+    m.legs.forEach((leg) => { leg.rotation.z = r(-0.08, 0.08); });
+    g.add(m.group);
+    members.push({ ...m, period: r(7, 13), up: r(0.18, 0.32), phase: r(0, 30), chew: r(2.2, 3.2), look: r(-0.5, 0.5) });
+  }
+  // 한 주기: 고개 숙이고 풀 뜯기 → (up 비율만큼) 고개 들고 두리번 → 다시 숙이기. 오르내림은 1초 동안 부드럽게.
+  g.userData.animate = (t) => {
+    for (const m of members) {
+      const u = t + m.phase, f = u - Math.floor(u / m.period) * m.period;
+      const upFrom = m.period * (1 - m.up), RAMP = 1;
+      const raised = f < upFrom ? 0 : ease(Math.min(1, (f - upFrom) / RAMP, (m.period - f) / RAMP));
+      const down = 1 - raised;
+      // 숙였을 때: 풀을 뜯으며 작게 끄덕인다. 들었을 때: 천천히 옆을 본다.
+      const nod = down * Math.sin(u * m.chew) * 0.07;
+      m.head.rotation.z = -0.95 * down + nod;
+      m.head.rotation.y = raised * m.look * Math.sin(u * 0.7);
+      m.head.position.y = 0.95 - 0.35 * down;
+      // 숨 쉬듯 몸이 아주 조금 오르내린다
+      m.group.position.y = Math.sin(u * 1.3) * 0.008;
+    }
+  };
+  return g;
+}
+
 export const rowObject = {
   tree: roadTree, post: delineator, dash: dashMark, stud, bale, house: farHouse, cloud: lowCloud,
 };
@@ -709,17 +768,21 @@ export function createScenery(scene) {
     bale: { make: bale, size: [1, 4], inner: [2.4, 5], outer: [8, 45], y: [0, 0], z: [-4, 5], clear: 2.6 },
     // 가로수: 몇 그루씩 모여 있다가 한동안 없다. 노트가 아닌 것은 뒤쪽(최대 14m 더 먼 곳)에도 자란다(z는 +가 창 쪽).
     tree: { make: roadTree, filler: fieldTree, size: [1, 6], inner: [2.2, 5.5], outer: [5, 40], y: [0, 0], z: [-14, 1.5], clear: 2.6 },
+    // 양 떼(노트가 아님): 건초더미 뒤(창에서 약 32m, 사용자: "너무 도로랑 가까이 있어서 조금만 멀리"). 들판 구간에서 주로,
+    // 띄엄띄엄, 그리고 집·나무·건초더미가 없는 빈 들판에만 나타난다(아래 fill의 empty).
+    sheep: { make: flock, depth: 32, size: [1, 1], inner: [0, 0], outer: [90, 200], y: [0, 0], z: [-2, 2], clear: 0 },
   };
+  const depthOf = (kind) => FREE[kind].depth ?? ROWS[kind].depth;
   // 구간마다 조금 다른 풍경(4-4단계 c): 같은 시골길에서 물체의 많고 적음만 바꾼다(풍경이 너무 많이 바뀌지 않게).
   // from: 곡 시각(초). 수는 그 종류가 얼마나 자주 나오는지(1 = 보통). 쉬는 구간(82~91초)은 트인 들판.
   const SECTIONS = [
     // 집은 마을에서 주로 보이고 다른 구간에서는 드물게(2026-12-04 사용자 의견: 게임 내내 집을 보여 줄 필요는 없다).
-    { from: -Infinity, name: '들판', tree: 0.8, house: 0.3, bale: 1.6 },
-    { from: 30, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6 },
-    { from: 56, name: '마을', tree: 0.9, house: 2.2, bale: 0.5 },
-    { from: 82, name: '들판', tree: 0.6, house: 0.3, bale: 1.6 },
-    { from: 104, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6 },
-    { from: 124, name: '마을', tree: 0.9, house: 2.2, bale: 0.5 },
+    { from: -Infinity, name: '들판', tree: 0.8, house: 0.3, bale: 1.6, sheep: 1 },
+    { from: 30, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6, sheep: 0.25 },
+    { from: 56, name: '마을', tree: 0.9, house: 2.2, bale: 0.5, sheep: 0.4 },
+    { from: 82, name: '들판', tree: 0.6, house: 0.3, bale: 1.6, sheep: 1.3 },
+    { from: 104, name: '숲길', tree: 1.5, house: 0.2, bale: 0.6, sheep: 0.25 },
+    { from: 124, name: '마을', tree: 0.9, house: 2.2, bale: 0.5, sheep: 0.4 },
   ];
   let zero = null; // 곡 시각 0에 풍경이 앞서 달린 거리(notes.js의 phase). 곡이 정해지기 전에는 첫 구간.
   // base 자리의 물체(깊이 depth)가 창 가운데를 지나는 곡 시각의 구간
@@ -734,16 +797,17 @@ export function createScenery(scene) {
   }
   // 다음 물체까지의 간격(무리 안이면 짧게, 무리가 끝나면 길게)
   function gap(fr) {
+    if (fr.retry > 0) return 8; // 양 떼: 빈 곳이 아니었으면 조금 옆을 다시 본다
     if (fr.left > 0) {
       fr.left--;
       return fr.r(...fr.inner);
     }
     fr.left = Math.floor(fr.r(fr.size[0], fr.size[1] + 1)) - 1;
-    return fr.r(...fr.outer) / (sectionAt(fr.frontier, ROWS[fr.kind].depth)[fr.kind] ?? 1);
+    return fr.r(...fr.outer) / (sectionAt(fr.frontier, depthOf(fr.kind))[fr.kind] ?? 1);
   }
   function addFree(fr, base, look, note) {
     const object = (note ? fr.make : fr.filler ?? fr.make)(look);
-    const y = note ? 0 : fr.r(...fr.y), z = -ROWS[fr.kind].depth + (note ? 0 : fr.r(...fr.z));
+    const y = note ? 0 : fr.r(...fr.y), z = -depthOf(fr.kind) + (note ? 0 : fr.r(...fr.z));
     object.position.set(base + DRIVE * now, y, z);
     shade(object);
     scene.add(object);
@@ -752,11 +816,35 @@ export function createScenery(scene) {
     hideForHome(it);
     return it;
   }
+  let keepOut = null; // (base, depth) => 비워 둘 자리인지
+  // 양 떼 자리가 비어 있는지: 양 떼가 창 가운데를 지날 때 화면에서 옆에 집, 나무, 건초더미(노트 포함)가 보이지 않으면 빈 곳이다.
+  // 깊이가 달라 같은 x라도 화면 자리가 다르므로, 그때의 시선 각도(x / 깊이)를 비교한다.
+  // 사용자: "되도록이면 화면에 건물이나 시각 요소들이 많이 없고 좀 비어있는 부분에 배치하면 좋을 것 같아"
+  const AHEAD = Math.tan(LOOK_AHEAD);
+  function empty(base, depth) {
+    const xs = -depth * AHEAD; // 양 떼가 창 가운데를 지날 때의 x
+    // wide: 양 떼 가운데에서 이만큼(시선 각도의 tan) 안에 있으면 센다. most: 그 종류가 이만큼까지는 있어도 된다(가로수는 흔해서 1그루까지).
+    for (const [kind, wide, most] of [['house', 0.35, 0], ['tree', 0.14, 1], ['bale', 0.16, 0]]) {
+      const fr = free[kind];
+      if (fr.frontier > base - 30) fill(fr, base - 30); // 그 자리까지 먼저 채워 둔다
+      const bases = [...fr.items.map((it) => [it.base, -it.object.position.z]), ...fr.notes.map((b) => [b, ROWS[kind].depth])];
+      let near = 0;
+      for (const [b, d] of bases) if (Math.abs((b - base + xs) / d - xs / depth) < wide && ++near > most) return false;
+    }
+    return true;
+  }
   // frontier에서 왼쪽으로 to까지 채운다. 노트 자리 가까이에는 두지 않는다.
   function fill(fr, to) {
     while (fr.frontier > to) {
       fr.frontier -= gap(fr);
       if (fr.notes.some((b) => Math.abs(b - fr.frontier) < fr.clear)) continue;
+      // 말코손바닥사슴이 보이는 자리 앞은 나무와 집을 비워 둔다(moose.js의 setKeepOut)
+      if (keepOut && (fr.kind === 'tree' || fr.kind === 'house') && keepOut(fr.frontier, depthOf(fr.kind))) continue;
+      if (fr.kind === 'sheep') {
+        // 빈 들판이 아니면 8m씩 옮겨 가며 6번까지 다시 찾고, 그래도 없으면 다음 차례(긴 간격 뒤)로 넘긴다.
+        if (!empty(fr.frontier, depthOf('sheep'))) { fr.retry = (fr.retry || 7) - 1; continue; }
+        fr.retry = 0;
+      }
       addFree(fr, fr.frontier, Math.floor(fr.r(0, 100000)), false);
     }
   }
@@ -788,13 +876,19 @@ export function createScenery(scene) {
       fill(fr, Math.min(cut, ...fr.notes) - 300);
     }
   }
+  let rainy = false; // 비 오는 날에는 양 떼를 감춘다(그날은 먼 곳의 말코손바닥사슴, moose.js)
+  let alive = 0; // 동물이 움직이는 시계(초). 차가 서 있어도 흐르고, 멈춤 메뉴에서만 멈춘다(main.js)
   function updateFree(time) {
     for (const fr of Object.values(free)) {
       if (fr.frontier + DRIVE * time > FREE_LEFT - 150) fill(fr, fr.frontier - 400);
       fr.items = fr.items.filter((it) => {
         const x = it.base + DRIVE * time;
         if (x > FREE_RIGHT) scene.remove(it.object);
-        else it.object.position.x = x;
+        else {
+          it.object.position.x = x;
+          if (it.kind === 'sheep') it.object.visible = !rainy;
+          if (x > FREE_LEFT + 60 && it.object.visible) it.object.userData.animate?.(alive); // 보일 수 있는 곳에서만 움직인다
+        }
         return x <= FREE_RIGHT;
       });
     }
@@ -811,8 +905,9 @@ export function createScenery(scene) {
     }
   }
 
-  function update(time) {
+  function update(time, life = time) {
     now = time;
+    alive = life;
     updateFree(time);
     if (ease) {
       ease.at ??= time;
@@ -881,11 +976,17 @@ export function createScenery(scene) {
       sc.updateProjectionMatrix();
     },
     // 비 오는 날의 젖은 도로: 조금 어둡고 매끈해서 하늘빛이 비친다(weather.js).
+    setKeepOut(fn) {
+      keepOut = fn;
+    },
     setWet(wet) {
+      // 사용자: "맑은 날에는 양만 보여주고 비 오는 날 선택하면 … 말코손바닥사슴 두마리" → 비 오는 날은 양이 없다.
+      rainy = wet;
       road.material.color.copy(dryRoad.color).multiplyScalar(wet ? 0.72 : 1);
       road.material.roughness = wet ? 0.5 : dryRoad.roughness; // 0.32는 햇빛이 날카로운 띠로 비쳤다
     },
     // 하루의 시간에 따라 바꾸는 것(journey.js)
     sky: { fog: scene.fog, hemi, sunLight, sun, stars, clouds: CLOUD_MAT, mountains: mountainMats, windows },
+    backdrop, // 먼 산이 놓인 무리(거인, giant.js)
   };
 }

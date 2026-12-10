@@ -6,6 +6,8 @@ import { loadChart, summarizeChart } from './chart.js';
 import { createNotes } from './notes.js';
 import { loadSong } from './song.js';
 import { createSignal } from './signal.js';
+import { createMoose } from './moose.js';
+import { createGiant } from './giant.js';
 import { createTraffic } from './traffic.js';
 import { createJudge } from './judge.js';
 import { createFeedback } from './feedback.js';
@@ -15,7 +17,7 @@ import { LOW } from './quality.js';
 import { createRest } from './rest.js';
 import { createPhotos, MAX as MAX_PHOTOS } from './photos.js';
 import { createSettings } from './settings.js';
-import { createWeather, WEATHERS } from './weather.js';
+import { createWeather, WEATHERS, WEATHER_NOTES } from './weather.js';
 
 const CHART_URL = 'songs/small-towns/chart-easy.osu'; // difficulty 1.4로 다시 만든 쉬운 채보(개선 목록 17번)
 const debug = new URLSearchParams(location.search).has('debug');
@@ -56,6 +58,8 @@ const traffic = createTraffic(scene, camera); // 7단계 지나가는 차
 camera.position.set(0, 2.2, 0);
 camera.rotation.set(-0.069, LOOK_AHEAD, 0, 'YXZ'); // 지평선이 창문 위에서 42% 높이에 온다.
 const scenery = createScenery(scene);
+const moose = createMoose(scene, camera, scenery); // 비 오는 날 먼 곳의 말코손바닥사슴
+const giant = createGiant(scenery, camera); // 비 오는 날 산 너머의 거인
 // 사실적인 하늘과 빛, 다듬기(look.js). 곡을 불러오기 전에도 늦은 오후의 하늘로 그린다.
 const look = createLook(renderer, scene, camera, { low: LOW });
 // 날씨(6단계): 창밖 빗줄기, 창 유리의 빗방울, 빗소리
@@ -214,16 +218,17 @@ function showMenu(next, text = '') {
   const list = {
     title: [[ready ? '플레이' : '불러오는 중…', () => showMenu('weather'), !ready], ['설정', () => showMenu('settings'), !ready]],
     weather: [
-      ...Object.entries(WEATHERS).map(([k, label]) => [label, () => go(k).catch(fail)]),
+      ...Object.entries(WEATHERS).map(([k, label]) => [label, () => go(k).catch(fail), false, WEATHER_NOTES[k]]),
       ['뒤로', () => showMenu(parked ? 'arrived' : 'title')],
     ],
     pause: [['이어서 달리기', () => resume().catch(fail)], ['설정', () => showMenu('settings')]],
     arrived: [['다시 출발하기', () => showMenu('weather')], ['처음 화면으로', () => showMenu('title')]],
   }[next] ?? [];
-  items.replaceChildren(...list.map(([label, act, off]) => {
+  items.replaceChildren(...list.map(([label, act, off, note]) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
+    if (note) b.append(Object.assign(document.createElement('small'), { textContent: note })); // 버튼 아래 작은 설명
     b.disabled = !!off;
     b.addEventListener('click', () => { b.blur(); act(); });
     return b;
@@ -247,8 +252,10 @@ async function resume() {
 async function go(kind) {
   if (!song || song.state !== 'idle') return;
   setWeather(kind);
+  weatherKind = kind;
   scenery.setWet(kind === 'rain');
   weather.set(kind, song.ctx);
+  moose.setAudio(song.ctx); // 무스 발소리
   // 첫 물체가 화면 밖에서 들어올 시간을 남기고 시작한다. 그 시간에 따라 물체 자리가 바뀌므로 몇 번 맞춰 본다.
   let lead = 0.1;
   for (let k = 0; k < 4; k++) {
@@ -349,6 +356,8 @@ addEventListener('keyup', (e) => {
 });
 
 let time = 0; // 풍경의 시각(초)
+let life = 0; // 동물이 움직이는 시계(초)
+let weatherKind = 'clear'; // 고른 날씨(비 오는 날에만 말코손바닥사슴, moose.js)
 let songTime = 0;
 let last = performance.now();
 // 120Hz 화면에서도 1초에 60번만 그린다(GPU를 절반만 쓰게). 판정은 곡의 시각을 따르므로 그대로다.
@@ -376,12 +385,18 @@ renderer.setAnimationLoop((now) => {
     time += step;
   }
   last = now;
-  scenery.update(time);
+  // 동물(양 떼)은 차가 서 있어도 움직이고, 멈춤 메뉴에서만 멈춘다.
+  if (state !== 'paused') life += step;
+  scenery.update(time, life);
   // 신호등: 달리는 동안만. 초록불은 출발하기 조금 전에 켜진다.
   if (journey && (state === 'playing' || state === 'paused' || coasting)) {
     signal.update(time, journey.haltAt, journey.halt && songTime >= journey.halt.go - 0.3 ? 'green' : 'red', journey.halted(songTime));
+    moose.update(time, journey.haltAt, life, weatherKind === 'rain');
+    giant.update(time, journey.haltAt, life, weatherKind === 'rain');
   } else {
     signal?.hide();
+    moose.hide();
+    giant.hide();
     traffic.hide();
   }
   weather.update(state === 'paused' ? 0 : step, DRIVE * (time - before));
@@ -426,7 +441,7 @@ if (debug) {
   info.hidden = false;
   // 예: longWay.summarizeChart(await longWay.loadChart('tests/basic.osu'))
   window.longWay = {
-    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart, traffic,
+    THREE, scene, camera, renderer, scenery, look, drawCar, loadChart, summarizeChart, traffic, moose, giant,
     get song() { return song; },
     get notes() { return notes; },
     get judge() { return judge; },
