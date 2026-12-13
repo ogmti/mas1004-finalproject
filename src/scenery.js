@@ -419,18 +419,47 @@ function bale(look = 0) {
 const FLEECE = blob(LOW ? 1 : 2, 2.2, 0.16); // 울퉁불퉁한 털 뭉치
 const ROUND = new THREE.SphereGeometry(1, LOW ? 10 : 16, LOW ? 8 : 12);
 const LEG = new THREE.CylinderGeometry(1, 0.8, 1, 6).translate(0, -0.5, 0); // 위(엉덩이)를 축으로 흔든다
+const HOOF = new THREE.CylinderGeometry(1, 1.15, 1, 6).translate(0, -0.5, 0);
+// 양 한 마리(머리는 +x, 원점은 발). 사용자: "양도 이런 식으로 외형을 더 사실적이게 바꾸면 좋을 것 같아"(2026-12-14)
+// 덩어리 셋이던 몸을 실제 양처럼: 길쭉한 몸통에 어깨, 엉덩이, 등, 배의 털 뭉치를 겹쳐 울퉁불퉁한 털옷을 만들고,
+// 털은 위가 밝고 배 쪽이 조금 어둡다(햇빛과 흙). 털옷 아래로 가는 다리와 짙은 발굽, 짧은 털 꼬리.
+// 얼굴은 털 없이 길쭉한 주둥이(까만 얼굴 서퍽종, 가끔 흰 얼굴), 옆으로 처진 귀, 이마의 털 모자, 목은 털로 몸과 잇는다.
 function sheep(r) {
   const g = new THREE.Group();
-  const wool = r() < 0.12 ? 0x6b5a50 : 0xf2ece0; // 가끔 검은 양
-  const face = 0x3b302b;
-  for (const [x, y, sx] of [[-0.25, 0.78, 0.5], [0.2, 0.8, 0.52], [0, 0.92, 0.45]]) add(g, FLEECE, wool, [x, y, 0], [sx, 0.38, 0.4]);
+  const dark = r() < 0.12; // 가끔 검은 양
+  const whiteFace = !dark && r() < 0.35;
+  const wool = dark ? 0x564840 : [0xf2ebdd, 0xeee4d2, 0xf4eee4][Math.floor(r(0, 3))];
+  const under = new THREE.Color(wool).multiplyScalar(0.84).getHex(); // 배 쪽, 흙 묻은 털
+  const face = dark ? 0x241d19 : whiteFace ? 0xdccdb8 : 0x2f2621;
+  const legC = dark || !whiteFace ? 0x2c241f : 0xbfae98;
+  // 몸통과 털 뭉치
+  add(g, FLEECE, wool, [0, 0.84, 0], [0.62, 0.34, 0.36]);
+  add(g, FLEECE, wool, [0.3, 0.88, 0], [0.34, 0.33, 0.33]); // 어깨
+  add(g, FLEECE, wool, [-0.34, 0.86, 0], [0.36, 0.33, 0.35]); // 엉덩이
+  add(g, FLEECE, wool, [0, 1.04, 0], [0.46, 0.17, 0.27]); // 등
+  add(g, FLEECE, under, [0, 0.63, 0], [0.48, 0.16, 0.29]); // 배
+  add(g, FLEECE, under, [-0.6, 0.8, 0], [0.09, 0.15, 0.08]).rotation.z = 0.4; // 꼬리
   const legs = [];
-  for (const [x, z] of [[-0.38, -0.17], [-0.38, 0.17], [0.38, -0.17], [0.38, 0.17]]) legs.push(add(g, LEG, face, [x, 0.6, z], [0.06, 0.6, 0.06]));
+  for (const [x, z] of [[-0.36, -0.15], [-0.36, 0.15], [0.34, -0.15], [0.34, 0.15]]) {
+    add(g, FLEECE, under, [x, 0.56, z], [0.1, 0.11, 0.09]); // 다리 위쪽의 털
+    const leg = add(g, LEG, legC, [x, 0.56, z], [0.042, 0.5, 0.042]);
+    legs.push(leg);
+  }
+  // 발굽은 다리 끝에(다리가 흔들리지 않으므로 따로 둔다)
+  for (const [x, z] of [[-0.36, -0.15], [-0.36, 0.15], [0.34, -0.15], [0.34, 0.15]]) add(g, HOOF, 0x1c1714, [x, 0.07, z], [0.048, 0.07, 0.05]);
   const head = new THREE.Group();
-  add(head, ROUND, face, [0.18, 0, 0], [0.24, 0.17, 0.16]);
-  add(head, FLEECE, wool, [0.02, 0.1, 0], [0.16, 0.12, 0.15]); // 이마의 털
-  for (const z of [-0.15, 0.15]) add(head, ROUND, face, [0.05, 0.06, z], [0.1, 0.04, 0.06]).rotation.x = z > 0 ? 0.5 : -0.5; // 귀
-  head.position.set(0.62, 0.95, 0);
+  add(head, FLEECE, wool, [-0.14, -0.06, 0], [0.22, 0.2, 0.19]); // 목
+  add(head, ROUND, face, [0.1, 0, 0], [0.15, 0.14, 0.12]); // 머리
+  add(head, ROUND, face, [0.25, -0.06, 0], [0.13, 0.085, 0.085]).rotation.z = -0.35; // 길쭉한 주둥이
+  add(head, ROUND, dark || !whiteFace ? 0x16110f : 0x8a7262, [0.35, -0.1, 0], [0.035, 0.03, 0.05]); // 코
+  add(head, FLEECE, wool, [0.02, 0.1, 0], [0.12, 0.08, 0.12]); // 이마의 털 모자
+  for (const z of [-1, 1]) {
+    // 옆으로 처진 귀
+    const ear = add(head, ROUND, face, [0.06, 0.05, z * 0.15], [0.1, 0.025, 0.045]);
+    ear.rotation.set(z * 0.5, z * 0.9, -0.3);
+    add(head, ROUND, 0x0b0908, [0.17, 0.04, z * 0.095], [0.018, 0.018, 0.012]); // 눈
+  }
+  head.position.set(0.62, 0.98, 0);
   g.add(head);
   return { group: g, legs, head };
 }
@@ -462,9 +491,9 @@ function flock(look = 0) {
       const down = 1 - raised;
       // 숙였을 때: 풀을 뜯으며 작게 끄덕인다. 들었을 때: 천천히 옆을 본다.
       const nod = down * Math.sin(u * m.chew) * 0.07;
-      m.head.rotation.z = -0.95 * down + nod;
+      m.head.rotation.z = -1.05 * down + nod;
       m.head.rotation.y = raised * m.look * Math.sin(u * 0.7);
-      m.head.position.y = 0.95 - 0.35 * down;
+      m.head.position.y = 0.98 - 0.5 * down; // 숙이면 주둥이가 풀에 닿는다
       // 숨 쉬듯 몸이 아주 조금 오르내린다
       m.group.position.y = Math.sin(u * 1.3) * 0.008;
     }
@@ -886,7 +915,7 @@ export function createScenery(scene) {
         if (x > FREE_RIGHT) scene.remove(it.object);
         else {
           it.object.position.x = x;
-          if (it.kind === 'sheep') it.object.visible = !rainy;
+          if (it.kind === 'sheep') it.object.visible = !rainy && !it.hidden; // 집 앞에서 뺀 양은 계속 감춘다
           if (x > FREE_LEFT + 60 && it.object.visible) it.object.userData.animate?.(alive); // 보일 수 있는 곳에서만 움직인다
         }
         return x <= FREE_RIGHT;
@@ -899,7 +928,11 @@ export function createScenery(scene) {
     const k = -it.object.position.z / HOME.depth;
     if (k > 2.2 || it.kind === 'cloud') return;
     const x = it.base + DRIVE * stopAt;
-    if (Math.abs(x - homeX * k) < HOME.half * k + 3 && it.base + DRIVE * now < FREE_LEFT) {
+    // 양 떼는 집 앞에 멈췄을 때 창에 보일 자리라면 모두 뺀다(사용자: "마지막에 집 도착할 때 나무 뒤에 양은 빼도 될듯", 2026-12-14)
+    // 창 왼쪽 끝은 x < -5 × 깊이면 안 보이므로, 양은 그보다 왼쪽에 있으면 아직 안 보인 것으로 본다(FREE_LEFT보다 가까운 곳까지).
+    const z = -it.object.position.z, unseen = it.base + DRIVE * now < (it.kind === 'sheep' ? -5 * z - 20 : FREE_LEFT);
+    const sheepAtHome = it.kind === 'sheep' && x / z > -2.6 && x / z < 1;
+    if ((sheepAtHome || Math.abs(x - homeX * k) < HOME.half * k + 3) && unseen) {
       it.object.visible = false;
       it.hidden = true;
     }
