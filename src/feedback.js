@@ -1,4 +1,4 @@
-// 판정에 대한 반응: 맞힘 소리, 누른 자리의 손가락 끝 자국, 판정 글자. 놓쳐도 글자만 띄운다(6-1단계 사용자 결정).
+// 판정에 대한 반응: 누른 자리의 손가락 끝 자국, 판정 글자. 놓쳐도 글자만 띄운다(6-1단계 사용자 결정).
 // 말풍선은 쉬는 구간 제안과 도착 대사에만 쓴다.
 // 시각은 모두 곡의 시각(ms)이라 일시정지하면 함께 멈춘다.
 const TIP_LIFE = 2600; // 손가락 끝 자국이 마르는 시간
@@ -29,19 +29,8 @@ export function createFeedback({ canvas, bubble, ctx }) {
     spoken.push({ t, line });
   }
 
-  // 작고 부드러운 소리. 좋음은 조금 높다.
-  function chime(result) {
-    if (!ctx || ctx.state !== 'running') return;
-    const now = ctx.currentTime;
-    const osc = new OscillatorNode(ctx, { type: 'sine', frequency: result === 'good' ? 880 : 660 });
-    const gain = new GainNode(ctx, { gain: 0 });
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(0.07, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    osc.connect(gain).connect(ctx.master ?? ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.25);
-  }
+  // 맞힘 소리는 없다. 사용자: "소리 좋긴 한데 딜레이가 이상해서 그냥 빼는게 나을거같다"(2026-12-14)
+  // 누른 뒤에 내는 소리는 스피커 출력 지연만큼 곡보다 늦게 들릴 수밖에 없어서 뺐다.
 
   // 김 서린 유리의 자국(개선 목록 27번). 유리에 손이 닿으면 닿은 곳만 김이 닦여 투명해진다.
   // 4-4단계 d에서 손바닥 자국은 없애고 손가락 끝 자국(makeTip)만 남겼다.
@@ -148,9 +137,7 @@ export function createFeedback({ canvas, bubble, ctx }) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
     },
-    result(result, t) {
-      if (result !== 'miss') chime(result);
-    },
+    result() {},
     // 노트를 맞힌 자리에 손가락 끝 자국
     tap(x, y, t) {
       prints = prints.filter((p) => Math.hypot(p.x - x, p.y - y) > 12 || t - p.at > 300);
